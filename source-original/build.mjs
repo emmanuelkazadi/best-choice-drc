@@ -1,0 +1,7 @@
+import { readFileSync,writeFileSync,mkdirSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
+const read=p=>readFileSync(p,'utf8');
+const assets=Object.fromEntries([['/',['src/index.html','text/html; charset=utf-8']],['/app.css',['src/app.css','text/css; charset=utf-8']],['/app.js',['src/app.js','text/javascript; charset=utf-8']],['/favicon.svg',['src/favicon.svg','image/svg+xml']]].map(([k,[p,t]])=>[k,{content:read(p),type:t}]));
+const api=stripTypeScriptTypes(read('src/api.ts'),{mode:'strip'});
+const code=api+'\nconst assets='+JSON.stringify(assets)+';\nexport default {async fetch(request,env){ const url=new URL(request.url); if(url.pathname==="/api/store"){if(request.method==="GET")return GET(request,env);if(request.method==="POST")return POST(request,env);return new Response("Method not allowed",{status:405});} const a=assets[url.pathname]; if(!a)return new Response("Page introuvable",{status:404});return new Response(a.content,{headers:{"content-type":a.type,"cache-control":"no-cache","x-content-type-options":"nosniff","referrer-policy":"same-origin","content-security-policy":"default-src \'self\'; script-src \'self\'; style-src \'self\' \'unsafe-inline\'; img-src \'self\' data:; frame-ancestors \'self\' https://chatgpt.com"}});}};\n';
+mkdirSync('dist/server',{recursive:true});mkdirSync('dist/.openai',{recursive:true});writeFileSync('dist/server/index.js',code);writeFileSync('dist/.openai/hosting.json',read('.openai/hosting.json'));
