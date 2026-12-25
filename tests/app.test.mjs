@@ -7,7 +7,7 @@ import {demoRequest} from '../docs/demo.js';
 const origin='https://app.example.test';
 function d1(){
  const db=new DatabaseSync(':memory:');
- for(const name of ['0001_shop_state','0002_auth'])db.exec(readFileSync(new URL('../backend/migrations/'+name+'.sql',import.meta.url),'utf8'));
+ for(const name of ['0001_shop_state','0002_auth','0003_admin_password'])db.exec(readFileSync(new URL('../backend/migrations/'+name+'.sql',import.meta.url),'utf8'));
  const prepare=(sql,args=[])=>({bind:(...a)=>prepare(sql,a),first:async()=>db.prepare(sql).get(...args)??null,run:async()=>({meta:{changes:Number(db.prepare(sql).run(...args).changes)}})});
  return {prepare,batch:async(stmts)=>{db.exec('BEGIN');try{const r=[];for(const stmt of stmts)r.push(await stmt.run());db.exec('COMMIT');return r}catch(e){db.exec('ROLLBACK');throw e}}};
 }
@@ -53,4 +53,54 @@ test('GitHub Pages : simulation autonome sans connexion ni données persistantes
  response=await demoRequest('/api/store',{method:'POST',body:JSON.stringify({action:'sale',shopId:data.shopId,cashierId:'admin',items:[{id:p.id,quantity:1}],expectedTotal:p.price,payment:'Espèces',received:p.price})});
  assert.equal(response.status,200);data=await response.json();assert.equal(data.products[0].stock,p.stock-1);assert.equal(data.sales.length,1);
  assert.equal((await demoRequest('/api/auth/login',{method:'POST',body:'{}'})).status,403);
+});
+
+test('administrateur : changement, récupération Gmail simulée, expiration et usage unique',async(t)=>{
+ const env={DB:d1(),ADMIN_EMAIL:'owner@example.test',ADMIN_ACCESS_KEY:'a'.repeat(48),
+ RESET_MAIL_SECRET:'f'.repeat(64),RESET_MAIL_URL:'https://script.google.com/macros/s/TEST/exec',ASSETS:{fetch:async()=>new Response('static')}};
+ let sent=[];
+ t.mock.method(globalThis,'fetch',async(url,options)=>{
+   assert.equal(url,env.RESET_MAIL_URL);
+   const data=JSON.parse(options.body);
+   assert.equal(data.secret,env.RESET_MAIL_SECRET);
+   assert.match(data.token,/^[0-9a-f]{64}$/);
+   assert.deepEqual(Object.keys(data).sort(),['secret','token']);
+   sent.push(data.token);return Response.json({ok:true});
+ });
+ const call=async(path,body,cookie='',ip='127.0.0.1')=>{
+  const r=await worker.fetch(new Request(origin+path,{method:body===undefined?'GET':'POST',
+    headers:{Origin:origin,'Content-Type':'application/json',Cookie:cookie,'CF-Connecting-IP':ip},
+    ...(body===undefined?{}:{body:JSON.stringify(body)})}),env);
+  return {status:r.status,cookie:r.headers.get('Set-Cookie')?.split(';')[0],data:await r.json()};
+ };
+ const login=key=>call('/api/auth/login',{email:env.ADMIN_EMAIL,key});
+ const original=await login(env.ADMIN_ACCESS_KEY);assert.equal(original.status,200);
+ const initial='Un mot de passe fictif 2026!';
+ const next='Une autre phrase secrète 2026!';
+ assert.equal((await call('/api/auth/change-password',{currentPassword:'incorrect',password:initial},original.cookie)).status,401);
+ assert.equal((await call('/api/auth/change-password',{currentPassword:env.ADMIN_ACCESS_KEY,password:'court'},original.cookie)).status,400);
+ assert.equal((await call('/api/auth/change-password',{currentPassword:env.ADMIN_ACCESS_KEY,password:initial},original.cookie)).status,200);
+ assert.equal((await call('/api/store',undefined,original.cookie)).status,401);
+ assert.equal((await login(env.ADMIN_ACCESS_KEY)).status,401);
+ const active=await login(initial);assert.equal(active.status,200);
+ const row=await env.DB.prepare('SELECT * FROM admin_credentials').first();
+ assert.notEqual(row.password_hash,initial);
+ assert.match(row.salt,/^[a-f0-9]{64}$/);
+ const unknown=await call('/api/auth/forgot-password',{email:'other@example.test'});assert.equal(sent.length,0);
+ const known=await call('/api/auth/forgot-password',{email:env.ADMIN_EMAIL});assert.deepEqual(known.data,unknown.data);assert.equal(sent.length,1);
+ assert.equal((await call('/api/auth/forgot-password',{email:env.ADMIN_EMAIL},'','127.0.0.2')).status,200);assert.equal(sent.length,1);
+ const token=sent[0];
+ const stored=await env.DB.prepare('SELECT reset_hash FROM admin_credentials').first();assert.notEqual(stored.reset_hash,token);
+ assert.equal((await call('/api/auth/reset-password',{token:'0'.repeat(64),password:next})).status,400);
+ assert.equal((await call('/api/auth/reset-password',{token,password:next})).status,200);
+ assert.equal((await call('/api/auth/reset-password',{token,password:initial})).status,400);
+ assert.equal((await call('/api/store',undefined,active.cookie)).status,401);
+ assert.equal((await login(initial)).status,401);
+ assert.equal((await login(next)).status,200);
+ await env.DB.prepare('UPDATE admin_credentials SET reset_requested_at=0').run();
+ await call('/api/auth/forgot-password',{email:env.ADMIN_EMAIL});assert.equal(sent.length,2);
+ await env.DB.prepare('UPDATE admin_credentials SET reset_expires_at=0').run();
+ assert.equal((await call('/api/auth/reset-password',{token:sent[1],password:initial})).status,400);
+ delete env.RESET_MAIL_URL;
+ assert.equal((await call('/api/auth/forgot-password',{email:env.ADMIN_EMAIL})).status,503);
 });
