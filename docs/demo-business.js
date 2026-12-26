@@ -195,6 +195,20 @@ function mutate(s      ,u     ,b                       ){
     const n=str(b.name);if(!n)fail("Nom de l’entreprise obligatoire.");s.name=n;
   }else if(action==="category"){
     registerCategory(s,categoryName(b.name),{strict:true});
+  }else if(action==="productPrices"){
+    if(!sh.active)fail("Cette boutique est archivée.");
+    const p=sh.products.find(x=>x.id===b.id);
+    if(!p)fail("Article introuvable dans cette boutique.");
+    if(b.currency!==p.currency||b.originalPrice!==p.price||b.originalCost!==(p.cost??null))fail("Les prix ont changé. Actualisez avant de les modifier.");
+    const price=integer(b.price,1),cost=b.cost===null||b.cost===""?null:integer(b.cost);
+    p.price=price;p.cost=cost;
+    // Only propagate selling prices to the same linked item (same currency).
+    if(b.applyNetwork===true){
+      const group=p.stockGroupId||p.id;
+      for(const shop of s.shops.filter(x=>x.active))for(const other of shop.products){
+        if(other.active&&other.currency===p.currency&&(other.stockGroupId||other.id)===group)other.price=price;
+      }
+    }
   }else if(action==="product"){
     if(!sh.active)fail("Cette boutique est archivée.");
     const old=sh.products.find(x=>x.id===b.id);const name=str(b.name),category=categoryName(b.category),sku=str(b.sku,45),currency=b.currency;
@@ -202,6 +216,7 @@ function mutate(s      ,u     ,b                       ){
     if(!name||!category||!(currency==="USD"||currency==="CDF"))fail("Nom, catégorie et devise requis.");
     if(sku&&sh.products.some(x=>x.sku.toLowerCase()===sku.toLowerCase()&&x.id!==old?.id))fail("Cette référence est déjà utilisée dans cette boutique.");
     if(old&&b.originalStock!==undefined&&Number(b.originalStock)!==old.stock)fail("Le stock a changé. Actualisez avant de modifier cet article.");
+    if(old&&b.originalPrice!==undefined&&(b.originalPrice!==old.price||b.originalCost!==(old.cost??null)))fail("Les prix ont changé. Actualisez avant de modifier cet article.");
     const track=b.track!==false;
     const product        ={id:old?.id||crypto.randomUUID(),name,category:registerCategory(s,category),brand:str(b.brand===undefined?old?.brand:b.brand,60),sku,currency,price:integer(b.price,1),cost:b.cost===null||b.cost===""?null:integer(b.cost),stock:track?integer(b.stock,0,1000000):0,alert:integer(b.alert,0,1000000),active:old?.active??true,track};
     if(old)Object.assign(old,product);else sh.products.push(product);
@@ -217,7 +232,7 @@ function mutate(s      ,u     ,b                       ){
     if(!cashierId)fail("Sélectionnez un compte de caisse actif affecté à cette boutique.");
     if(!Array.isArray(b.items)||!b.items.length||b.items.length>100)fail("Panier vide ou trop volumineux.");
     const quantities=new Map               ();
-    for(const l of b.items){if(!l||typeof l!=="object")fail("Article invalide.");const id=str(l.id);const q=integer(l.quantity,1,100000);quantities.set(id,(quantities.get(id)||0)+q);}
+    for(const l of b.items){if(!l||typeof l!=="object")fail("Article invalide.");const id=str(l.id);const q=integer(l.quantity,1,100000);const p=sh.products.find(x=>x.id===id&&x.active);if(l.expectedPrice!==undefined&&(!p||l.expectedPrice!==p.price||l.currency!==p.currency))fail("Le prix a changé. Vérifiez le panier actualisé.");quantities.set(id,(quantities.get(id)||0)+q);}
     let currency                      ;let total=0;const items           =[];
     for(const [id,q] of quantities){
       const p=sh.products.find(x=>x.id===id&&x.active);if(!p)fail("Un article n’est pas disponible dans cette boutique.");
