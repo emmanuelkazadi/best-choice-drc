@@ -51,7 +51,7 @@
 .archive-banner{display:flex;align-items:center;gap:10px;padding:13px 16px;color:#855d23;background:#fff4df;border:1px solid #f0ddbb;border-radius:11px;margin-bottom:19px;font-size:14px}
 @media(max-width:1150px){.top-actions .today{display:none}.branch-summary{gap:8px}}
 @media(max-width:900px){.shop-grid,.access-summary{grid-template-columns:1fr}.top-actions{gap:8px}.topbar .breadcrumb>span{display:none}.shop-switcher{max-width:195px}.shop-switcher select{max-width:160px}}
-@media(max-width:760px){.shop-grid{padding:13px;gap:12px}.shop-card{padding:14px}.new-shop-card{min-height:170px}.shop-switcher{max-width:150px;gap:5px;padding-left:6px}.shop-switcher select{max-width:125px;font-size:12px;padding-right:25px}.shop-switcher>svg{width:15px}.topbar .refresh,.topbar .top-avatar{display:none!important}.breadcrumb strong{max-width:115px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}.access-summary{gap:12px;margin-top:14px}.shop-card-title h2{font-size:16px}.shop-card-footer{gap:6px}.branch-sales strong{font-size:19px}.profile .logout-link{margin-left:auto}}
+@media(max-width:760px){.shop-grid{padding:13px;gap:12px}.shop-card{padding:14px}.new-shop-card{min-height:170px}.shop-switcher{max-width:150px;gap:5px;padding-left:6px}.shop-switcher select{max-width:125px;font-size:12px;padding-right:25px}.shop-switcher>svg{width:15px}.topbar .top-avatar{display:none!important}.breadcrumb strong{max-width:115px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}.access-summary{gap:12px;margin-top:14px}.shop-card-title h2{font-size:16px}.shop-card-footer{gap:6px}.branch-sales strong{font-size:19px}.profile .logout-link{margin-left:auto}}
 
 /* Authenticated access to the application */
 .auth-screen{min-height:100vh;display:grid;place-items:center;padding:24px;background:radial-gradient(ellipse at top left,#dfecff 0%,#f4f6fa 55%,#e9eff9 100%)}
@@ -130,7 +130,7 @@
  .modal-footer{position:sticky;bottom:0;background:#fff;border-top:1px solid #eee}
  .modal-footer .btn{flex:1;white-space:normal}
  .topbar .breadcrumb strong{max-width:30vw}
- .top-actions .refresh,.top-actions .top-avatar{display:none!important}
+ .top-actions .top-avatar{display:none!important}
  .shop-switcher{max-width:45vw}
  .auth-screen{min-height:100dvh;padding:calc(16px + env(safe-area-inset-top,0px)) 15px calc(16px + env(safe-area-inset-bottom,0px))}
 }
@@ -157,3 +157,9 @@
 .primary:not(:disabled):hover{background:#063b91}
 @media(max-width:767px){.auth-card .brand-mark{width:94px;height:94px}.auth-brand{margin-bottom:22px}}
 @media print{.receipt-brand .brand-mark{background:#fff url("./favicon.svg") center/contain no-repeat!important;print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+
+/* Keep the refresh control available on phones and show active requests. */
+button[data-action="refresh"][aria-busy="true"] svg{animation:bc-refresh-spin 1s linear infinite}
+@keyframes bc-refresh-spin{to{transform:rotate(360deg)}}
+@media(max-width:760px){.topbar .refresh{display:inline-flex!important;flex:0 0 40px;min-width:40px;width:40px;min-height:40px}.topbar .breadcrumb strong{max-width:24vw}.shop-switcher{max-width:35vw}}
+@media(prefers-reduced-motion:reduce){button[data-action="refresh"][aria-busy="true"] svg{animation:none}}
