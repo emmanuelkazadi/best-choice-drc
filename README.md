@@ -65,11 +65,15 @@ npm run deploy
 
 Documentation officielle : [Workers](https://developers.cloudflare.com/workers/), [D1](https://developers.cloudflare.com/d1/), [migrations](https://developers.cloudflare.com/d1/reference/migrations/), [secrets](https://developers.cloudflare.com/workers/configuration/secrets/).
 
+### Mettre à jour un déploiement Cloudflare déjà existant
+
+Ne recréez ni la base D1 ni les secrets administrateur. Depuis le dossier de votre déploiement actuel, remplacez `backend/auth.js`, `backend/worker.js` et `docs/app.js` par ceux de cette archive. Conservez votre `wrangler.jsonc` déjà configuré, vos variables et vos secrets. Cette modification des mots de passe vendeurs ne nécessite aucune nouvelle table si les migrations précédentes sont déjà appliquées. Exécutez `npm run deploy` pour publier la mise à jour. Les données commerciales existantes ne sont pas modifiées par ce déploiement.
+
 ### Créer les vendeurs
 
-Dans **Vendeurs & accès**, créez le profil, indiquez son e-mail, attribuez les boutiques autorisées, puis cliquez sur **Code d’accès**. Transmettez le code de manière privée. Le vendeur utilise l'adresse de production, son e-mail et ce code.
+Dans **Vendeurs & accès**, créez le profil, indiquez son e-mail, attribuez les boutiques autorisées, puis définissez et confirmez un mot de passe personnel de 15 à 128 caractères. Le formulaire s’ouvre automatiquement après enregistrement du profil. Pour changer ce mot de passe, utilisez **Mot de passe** dans la liste des vendeurs. Transmettez-le en privé. Le vendeur utilise l’adresse de production, son e-mail et ce mot de passe.
 
-Le serveur vérifie les droits pour chaque lecture et écriture. Les codes sont aléatoires, les codes vendeurs et jetons de session sont stockés sous forme d'empreintes ; les cookies sont sécurisés, non accessibles à JavaScript et expirent après 12 heures. La génération d'un nouveau code révoque les sessions associées. Après toute modification d'un profil vendeur, générez un nouveau code. La rotation du secret administrateur invalide les anciennes sessions administrateur.
+Le serveur vérifie les droits pour chaque lecture et écriture. Les mots de passe vendeurs sont salés et hachés avec PBKDF2, les codes existants et les jetons de session sont stockés sous forme d’empreintes ; les cookies sont sécurisés, non accessibles à JavaScript et expirent après 12 heures. La définition d’un nouveau mot de passe révoque les sessions associées. Après toute modification d’un profil vendeur, définissez un nouveau mot de passe. Les codes d’accès déjà émis restent compatibles jusqu’à leur remplacement. Aucune migration D1 supplémentaire n’est nécessaire pour cette fonctionnalité. La rotation du secret administrateur invalide les anciennes sessions administrateur.
 
 ### Développement local
 
