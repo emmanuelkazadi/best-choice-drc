@@ -80,7 +80,7 @@ function cancelSale(sh,v){
 }
 // Transfer plans are validated in full before changing either inventory.
 const transferRows=s=>Array.isArray(s.transfers)?s.transfers:[];
-const stockNetwork=s=>s.shops.map(sh=>({id:sh.id,name:sh.name,code:sh.code,active:sh.active,products:sh.products.filter(p=>p.track).map(p=>({id:p.id,name:p.name,brand:p.brand||"",category:p.category,sku:p.sku||"",stock:p.stock,alert:p.alert??0,active:p.active}))}));
+const stockNetwork=s=>s.shops.map(sh=>({id:sh.id,name:sh.name,code:sh.code,active:sh.active,products:sh.products.filter(p=>p.track).map(p=>({id:p.id,name:p.name,brand:p.brand||"",model:p.model||"",category:p.category,sku:p.sku||"",stock:p.stock,alert:p.alert??0,active:p.active}))}));
 function transferStock(s,u,b){
   const from=s.shops.find(x=>x.id===b.fromShopId&&x.active);
   if(!from)fail("Sélectionnez une boutique de départ active.");
@@ -105,7 +105,7 @@ function transferStock(s,u,b){
     if(linked[0]&&sameSku&&sameSku.id!==linked[0].id)fail("Référence en conflit dans "+to.name+".");
     let dest=linked[0]||sameSku;
     if(dest&&!linked.length){
-      const sameIdentity=categoryKey(dest.name)===categoryKey(p.name)&&categoryKey(dest.brand||"")===categoryKey(p.brand||"")&&categoryKey(dest.category)===categoryKey(p.category);
+      const sameIdentity=categoryKey(dest.name)===categoryKey(p.name)&&categoryKey(dest.brand||"")===categoryKey(p.brand||"")&&categoryKey(dest.category)===categoryKey(p.category)&&(!dest.model||!p.model||categoryKey(dest.model)===categoryKey(p.model));
       if(dest.stockGroupId||!sameIdentity)fail("La référence "+p.sku+" correspond à une autre fiche dans "+to.name+". Vérifiez le catalogue.");
     }
     if(dest&&(!dest.active||!dest.track))fail("L’article de destination est archivé ou sans suivi dans "+to.name+".");
@@ -154,7 +154,7 @@ function view(s      ,u     ,shopId         ){
   const a=access(s,u),sh=chooseShop(s,u,shopId),isAdmin=a.role==="admin";
   const shops=a.shops.map(x=>({id:x.id,name:x.name,code:x.code,location:x.location,active:x.active,...(isAdmin?summary(s,x):{})}));
   const team=isAdmin?s.cashiers:a.cashier?[a.cashier]:[];
-  return {role:a.role,currentCashier:a.cashier,companyName:s.name,shopId:sh.id,shopName:sh.name,shopCode:sh.code,shopLocation:sh.location,shopActive:sh.active,shops,team,...(isAdmin?{stockNetwork:stockNetwork(s),transfers:transferRows(s),productRegister:productRegister(s),stockJournal:stockJournal(s),reportSales:s.shops.flatMap(shop=>shop.sales.map(v=>({...v,shopId:shop.id,shopName:v.shopName||shop.name,shopCode:v.shopCode||shop.code})))}:{}),requests:requestView(s,a,sh),categories:categories(s),products:isAdmin?sh.products:sh.products.filter(x=>x.active).map(x=>({...x,cost:null})),cashiers:isAdmin?s.cashiers.filter(c=>c.shopIds.includes(sh.id)):team,sales:isAdmin?sh.sales:sh.sales.filter(x=>x.cashierId===a.cashier?.id).map(x=>({...x,items:x.items.map(i=>({...i,cost:null}))}))};
+  return {role:a.role,currentCashier:a.cashier,companyName:s.name,shopId:sh.id,shopName:sh.name,shopCode:sh.code,shopLocation:sh.location,shopActive:sh.active,shops,team,...(isAdmin?{stockNetwork:stockNetwork(s),transfers:transferRows(s),productRegister:productRegister(s),productModels:Array.isArray(s.productModels)?s.productModels:[],stockJournal:stockJournal(s),reportSales:s.shops.flatMap(shop=>shop.sales.map(v=>({...v,shopId:shop.id,shopName:v.shopName||shop.name,shopCode:v.shopCode||shop.code})))}:{}),requests:requestView(s,a,sh),categories:categories(s),products:isAdmin?sh.products:sh.products.filter(x=>x.active).map(x=>({...x,cost:null})),cashiers:isAdmin?s.cashiers.filter(c=>c.shopIds.includes(sh.id)):team,sales:isAdmin?sh.sales:sh.sales.filter(x=>x.cashierId===a.cashier?.id).map(x=>({...x,items:x.items.map(i=>({...i,cost:null}))}))};
 }
 
 function mutate(s      ,u     ,b                       ){
@@ -223,6 +223,16 @@ function mutate(s      ,u     ,b                       ){
     const n=str(b.name);if(!n)fail("Nom de l’entreprise obligatoire.");s.name=n;
   }else if(action==="category"){
     registerCategory(s,categoryName(b.name),{strict:true});
+  }else if(action==="productModel"){
+    if(!Array.isArray(s.productModels))s.productModels=[];
+    const old=s.productModels.find(x=>x.id===b.id);
+    if(b.id&&!old)fail("Modèle introuvable.");
+    const name=str(b.name),model=str(b.model,100),brand=str(b.brand,60),sku=str(b.sku,45),category=categoryName(b.category),currency=b.currency;
+    if(!name||!model||!sku||!["CDF","USD"].includes(currency))fail("Désignation, modèle, référence et devise sont obligatoires.");
+    if(s.productModels.some(x=>x.id!==old?.id&&categoryKey(x.sku)===categoryKey(sku)))fail("Cette référence est déjà enregistrée dans le référentiel des modèles.");
+    const price=integer(b.price,1),cost=b.cost===null||b.cost===""?null:integer(b.cost);
+    const entry={id:old?.id||crypto.randomUUID(),name,model,brand,sku,category:registerCategory(s,category),currency,price,cost,updatedAt:new Date().toISOString()};
+    if(old)Object.assign(old,entry);else s.productModels.push(entry);
   }else if(action==="productPrices"){
     if(!sh.active)fail("Cette boutique est archivée.");
     const p=sh.products.find(x=>x.id===b.id);
@@ -246,7 +256,7 @@ function mutate(s      ,u     ,b                       ){
     if(old&&b.originalStock!==undefined&&Number(b.originalStock)!==old.stock)fail("Le stock a changé. Actualisez avant de modifier cet article.");
     if(old&&b.originalPrice!==undefined&&(b.originalPrice!==old.price||b.originalCost!==(old.cost??null)))fail("Les prix ont changé. Actualisez avant de modifier cet article.");
     const track=b.track!==false;
-    const product        ={id:old?.id||crypto.randomUUID(),...(old?{}:{createdAt:new Date().toISOString()}),name,category:registerCategory(s,category),brand:str(b.brand===undefined?old?.brand:b.brand,60),sku,currency,price:integer(b.price,1),cost:b.cost===null||b.cost===""?null:integer(b.cost),stock:track?integer(b.stock,0,1000000):0,alert:integer(b.alert,0,1000000),active:old?.active??true,track};
+    const product        ={id:old?.id||crypto.randomUUID(),...(old?{}:{createdAt:new Date().toISOString()}),name,category:registerCategory(s,category),brand:str(b.brand===undefined?old?.brand:b.brand,60),model:str(b.model===undefined?old?.model:b.model,100),sku,currency,price:integer(b.price,1),cost:b.cost===null||b.cost===""?null:integer(b.cost),stock:track?integer(b.stock,0,1000000):0,alert:integer(b.alert,0,1000000),active:old?.active??true,track};
     const before=old?.stock||0;
     if(old)Object.assign(old,product);else sh.products.push(product);
     logStock(s,u,sh,product,product.stock-before,old?"adjustment":"initial",old?"Modification de la quantité sur la fiche":"Stock initial à la création",sku,before);
