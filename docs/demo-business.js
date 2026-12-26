@@ -9,9 +9,30 @@ const json=(data        ,status=200)=>Response.json(data,{status,headers:{"Cache
 const firstShopId="shop-main";
 function fail(message       )       {throw new Error(message)}
 function str(v        ,max=100){return typeof v==="string"?v.trim().slice(0,max):""}
+// Categories belong to the company and remain available even without products.
+const defaultCategories=["Accessoires","Divers","Téléphones","Services"];
+const categoryKey=(name)=>String(name).normalize("NFKC").trim().replace(/\s+/g," ").toLocaleLowerCase("fr");
+function categories(s){
+  const all=[...defaultCategories,...(Array.isArray(s.categories)?s.categories:[]),...s.shops.flatMap(sh=>sh.products.map(p=>p.category))];
+  const unique=new Map();
+  for(const name of all){if(typeof name==="string"&&name.trim()&&!unique.has(categoryKey(name)))unique.set(categoryKey(name),name);}
+  return [...unique.values()].sort((a,b)=>a.localeCompare(b,"fr"));
+}
+function categoryName(value){
+  if(typeof value!=="string")fail("Nom de catégorie obligatoire.");
+  const name=value.normalize("NFKC").trim().replace(/\s+/g," ");
+  if(!name||name.length>50)fail("Le nom de catégorie doit contenir entre 1 et 50 caractères.");
+  return name;
+}
+function registerCategory(s,name,{strict=false}={}){
+  const existing=categories(s).find(c=>categoryKey(c)===categoryKey(name));
+  if(existing){if(strict)fail("Cette catégorie existe déjà.");return existing;}
+  if(!Array.isArray(s.categories))s.categories=[];
+  s.categories.push(name);return name;
+}
 function integer(v        ,min=0,max=1000000000){const n=Number(v);if(!Number.isInteger(n)||n<min||n>max)fail("Valeur numérique invalide.");return n}
 
-function initial(ownerId       )      {return {ownerId,name:"BEST CHOICE DRC",shops:[{id:firstShopId,name:"Boutique principale",code:"BC01",location:"",active:true,products:[],sales:[],nextSale:1}],cashiers:[]}}
+function initial(ownerId       )      {return {ownerId,name:"BEST CHOICE DRC",categories:[],shops:[{id:firstShopId,name:"Boutique principale",code:"BC01",location:"",active:true,products:[],sales:[],nextSale:1}],cashiers:[]}}
 function unpack(raw    )       {
   if(Array.isArray(raw.shops))return raw;
   // Preserve all records from the original one-boutique application.
@@ -46,7 +67,7 @@ function view(s      ,u     ,shopId         ){
   const a=access(s,u),sh=chooseShop(s,u,shopId),isAdmin=a.role==="admin";
   const shops=a.shops.map(x=>({id:x.id,name:x.name,code:x.code,location:x.location,active:x.active,...(isAdmin?summary(s,x):{})}));
   const team=isAdmin?s.cashiers:a.cashier?[a.cashier]:[];
-  return {role:a.role,currentCashier:a.cashier,companyName:s.name,shopId:sh.id,shopName:sh.name,shopCode:sh.code,shopLocation:sh.location,shopActive:sh.active,shops,team,products:isAdmin?sh.products:sh.products.filter(x=>x.active).map(x=>({...x,cost:null})),cashiers:isAdmin?s.cashiers.filter(c=>c.shopIds.includes(sh.id)):team,sales:isAdmin?sh.sales:sh.sales.filter(x=>x.cashierId===a.cashier?.id).map(x=>({...x,items:x.items.map(i=>({...i,cost:null}))}))};
+  return {role:a.role,currentCashier:a.cashier,companyName:s.name,shopId:sh.id,shopName:sh.name,shopCode:sh.code,shopLocation:sh.location,shopActive:sh.active,shops,team,categories:categories(s),products:isAdmin?sh.products:sh.products.filter(x=>x.active).map(x=>({...x,cost:null})),cashiers:isAdmin?s.cashiers.filter(c=>c.shopIds.includes(sh.id)):team,sales:isAdmin?sh.sales:sh.sales.filter(x=>x.cashierId===a.cashier?.id).map(x=>({...x,items:x.items.map(i=>({...i,cost:null}))}))};
 }
 
 function mutate(s      ,u     ,b                       ){
@@ -83,15 +104,17 @@ function mutate(s      ,u     ,b                       ){
     const c=s.cashiers.find(x=>x.id===b.id);if(!c)fail("Vendeur introuvable.");c.active=b.active===true;
   }else if(action==="settings"){
     const n=str(b.name);if(!n)fail("Nom de l’entreprise obligatoire.");s.name=n;
+  }else if(action==="category"){
+    registerCategory(s,categoryName(b.name),{strict:true});
   }else if(action==="product"){
     if(!sh.active)fail("Cette boutique est archivée.");
-    const old=sh.products.find(x=>x.id===b.id);const name=str(b.name),category=str(b.category,50),sku=str(b.sku,45),currency=b.currency;
+    const old=sh.products.find(x=>x.id===b.id);const name=str(b.name),category=categoryName(b.category),sku=str(b.sku,45),currency=b.currency;
     if(b.id&&!old)fail("Article introuvable dans cette boutique.");
     if(!name||!category||!(currency==="USD"||currency==="CDF"))fail("Nom, catégorie et devise requis.");
     if(sku&&sh.products.some(x=>x.sku.toLowerCase()===sku.toLowerCase()&&x.id!==old?.id))fail("Cette référence est déjà utilisée dans cette boutique.");
     if(old&&b.originalStock!==undefined&&Number(b.originalStock)!==old.stock)fail("Le stock a changé. Actualisez avant de modifier cet article.");
     const track=b.track!==false;
-    const product        ={id:old?.id||crypto.randomUUID(),name,category,sku,currency,price:integer(b.price,1),cost:b.cost===null||b.cost===""?null:integer(b.cost),stock:track?integer(b.stock,0,1000000):0,alert:integer(b.alert,0,1000000),active:old?.active??true,track};
+    const product        ={id:old?.id||crypto.randomUUID(),name,category:registerCategory(s,category),sku,currency,price:integer(b.price,1),cost:b.cost===null||b.cost===""?null:integer(b.cost),stock:track?integer(b.stock,0,1000000):0,alert:integer(b.alert,0,1000000),active:old?.active??true,track};
     if(old)Object.assign(old,product);else sh.products.push(product);
   }else if(action==="productStatus"){
     if(!sh.active)fail("Cette boutique est archivée.");
