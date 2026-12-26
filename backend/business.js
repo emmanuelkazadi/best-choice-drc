@@ -47,7 +47,7 @@ function unpack(raw    )       {
 function access(s      ,u     ){
   if(u.isAdmin)return {role:"admin"         ,cashier:null,shops:s.shops};
   const c=s.cashiers.find(x=>x.id===u.id&&x.active&&x.email&&x.email.toLowerCase()===u.email);
-  if(!c)fail("Votre accès vendeur n’est pas configuré. Contactez l’administrateur.");
+  if(!c)fail("Votre accès caissier(ère) n’est pas configuré. Contactez l’administrateur.");
   const shops=s.shops.filter(x=>x.active&&c.shopIds.includes(x.id));
   if(!shops.length)fail("Aucune boutique active ne vous est attribuée. Contactez l’administrateur.");
   return {role:"cashier"         ,cashier:c,shops};
@@ -91,7 +91,7 @@ function mutate(s      ,u     ,b                       ){
     x.active=b.active===true;return {shopId:sh.id};
   }else if(action==="cashier"){
     const old=s.cashiers.find(x=>x.id===b.id),name=str(b.name),email=str(b.email,160).toLowerCase();
-    if(b.id&&!old)fail("Vendeur introuvable.");
+    if(b.id&&!old)fail("Compte de caisse introuvable.");
     if(!name)fail("Le nom est obligatoire.");
     if(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))fail("Adresse e-mail non valide.");
     if(email&&s.cashiers.some(c=>c.email===email&&c.id!==old?.id))fail("Cette adresse e-mail est déjà utilisée.");
@@ -101,7 +101,7 @@ function mutate(s      ,u     ,b                       ){
     const c        ={id:old?.id||crypto.randomUUID(),name,email,active:old?.active??true,shopIds};
     if(old)Object.assign(old,c);else s.cashiers.push(c);
   }else if(action==="cashierStatus"){
-    const c=s.cashiers.find(x=>x.id===b.id);if(!c)fail("Vendeur introuvable.");c.active=b.active===true;
+    const c=s.cashiers.find(x=>x.id===b.id);if(!c)fail("Compte de caisse introuvable.");c.active=b.active===true;
   }else if(action==="settings"){
     const n=str(b.name);if(!n)fail("Nom de l’entreprise obligatoire.");s.name=n;
   }else if(action==="category"){
@@ -123,7 +123,7 @@ function mutate(s      ,u     ,b                       ){
     if(!sh.active)fail("Cette boutique est archivée.");
     const c=a.role==="cashier"?a.cashier:s.cashiers.find(x=>x.id===b.cashierId&&x.active&&x.shopIds.includes(sh.id));
     const cashierId=c?.id||(a.role==="admin"&&b.cashierId==="admin"?"admin":null);
-    if(!cashierId)fail("Sélectionnez un vendeur actif affecté à cette boutique.");
+    if(!cashierId)fail("Sélectionnez un compte de caisse actif affecté à cette boutique.");
     if(!Array.isArray(b.items)||!b.items.length||b.items.length>100)fail("Panier vide ou trop volumineux.");
     const quantities=new Map               ();
     for(const l of b.items){if(!l||typeof l!=="object")fail("Article invalide.");const id=str(l.id);const q=integer(l.quantity,1,100000);quantities.set(id,(quantities.get(id)||0)+q);}
