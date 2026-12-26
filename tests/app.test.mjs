@@ -104,3 +104,33 @@ test('administrateur : changement, récupération Gmail simulée, expiration et 
  delete env.RESET_MAIL_URL;
  assert.equal((await call('/api/auth/forgot-password',{email:env.ADMIN_EMAIL})).status,503);
 });
+
+test('mot de passe vendeur choisi par administrateur : accès, rotation et confidentialité',async()=>{
+ const env={DB:d1(),ADMIN_EMAIL:'owner@example.test',ADMIN_ACCESS_KEY:'a'.repeat(48),ASSETS:{fetch:async()=>new Response('static')}};
+ const call=async(path,body,cookie='')=>{
+   const response=await worker.fetch(new Request(origin+path,{method:body===undefined?'GET':'POST',headers:{Origin:origin,'Content-Type':'application/json',Cookie:cookie},...(body===undefined?{}:{body:JSON.stringify(body)})}),env);
+   return {status:response.status,cookie:response.headers.get('Set-Cookie')?.split(';')[0],data:await response.json()};
+ };
+ const admin=(await call('/api/auth/login',{email:env.ADMIN_EMAIL,key:env.ADMIN_ACCESS_KEY})).cookie;
+ const main=(await call('/api/store',undefined,admin)).data.shopId;
+ const email='seller@example.test',password='Mot de passe test 123!',next='Autre phrase secrète 2026!';
+ const r=await call('/api/store',{action:'cashier',shopId:main,name:'Vendeur fictif',email,shopIds:[main]},admin);
+ const sellerId=r.data.team[0].id,route='/api/auth/seller-password';
+ assert.equal((await call(route,{sellerId,password},'')).status,401);
+ assert.equal((await call(route,{sellerId,password:'court'},admin)).status,400);
+ const oldCode=(await call('/api/auth/seller-code',{sellerId},admin)).data.code;
+ const old=(await call('/api/auth/login',{email,key:oldCode})).cookie;
+ const set=await call(route,{sellerId,password},admin);
+ assert.equal(set.status,200);assert.deepEqual(set.data,{ok:true,email});
+ const stored=await env.DB.prepare('SELECT key_hash FROM seller_keys WHERE seller_id=?').bind(sellerId).first();
+ assert.match(stored.key_hash,/^pbkdf2\$[a-f0-9]{64}\$[a-f0-9]{64}$/);assert.ok(!stored.key_hash.includes(password));
+ assert.equal((await call('/api/store',undefined,old)).status,401);
+ assert.equal((await call('/api/auth/login',{email,key:oldCode})).status,401);
+ assert.equal((await call('/api/auth/login',{email,key:password.toLowerCase()})).status,401);
+ const login=await call('/api/auth/login',{email,key:password});assert.equal(login.status,200);assert.equal(login.data.role,'cashier');
+ assert.equal((await call(route,{sellerId,password:next},login.cookie)).status,403);
+ assert.equal((await call(route,{sellerId,password:next},admin)).status,200);
+ assert.equal((await call('/api/store',undefined,login.cookie)).status,401);
+ assert.equal((await call('/api/auth/login',{email,key:password})).status,401);
+ assert.equal((await call('/api/auth/login',{email,key:next})).status,200);
+});
