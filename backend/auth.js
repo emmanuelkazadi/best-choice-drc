@@ -157,8 +157,8 @@ export async function sellerCode(body,user,env){
   if(!user?.isAdmin)return json({error:"Action réservée à l’administrateur."},403);
   const state=(await readStore(user,env)).state;
   const seller=state.cashiers.find(c=>c.id===body?.sellerId);
-  if(!seller||!seller.active||!seller.email)return json({error:"Ajoutez une adresse e-mail et activez d’abord ce vendeur."},400);
-  if(!state.shops.some(sh=>sh.active&&seller.shopIds.includes(sh.id)))return json({error:"Attribuez une boutique active à ce vendeur."},400);
+  if(!seller||!seller.active||!seller.email)return json({error:"Ajoutez une adresse e-mail et activez d’abord ce compte de caisse."},400);
+  if(!state.shops.some(sh=>sh.active&&seller.shopIds.includes(sh.id)))return json({error:"Attribuez une boutique active à ce compte de caisse."},400);
   const code=makeKey();
   await env.DB.batch([
     env.DB.prepare("INSERT INTO seller_keys(seller_id,key_hash,created_at) VALUES(?,?,?) ON CONFLICT(seller_id) DO UPDATE SET key_hash=excluded.key_hash,created_at=excluded.created_at").bind(seller.id,await digest(code),Date.now()),
@@ -172,8 +172,8 @@ export async function sellerPassword(body,user,env){
   if(!passwordOK(body?.password))return json({error:"Choisissez un mot de passe de 15 à 128 caractères."},400);
   const state=(await readStore(user,env)).state;
   const seller=state.cashiers.find(c=>c.id===body?.sellerId);
-  if(!seller||!seller.active||!seller.email)return json({error:"Ajoutez une adresse e-mail et activez d’abord ce vendeur."},400);
-  if(!state.shops.some(sh=>sh.active&&seller.shopIds.includes(sh.id)))return json({error:"Attribuez une boutique active à ce vendeur."},400);
+  if(!seller||!seller.active||!seller.email)return json({error:"Ajoutez une adresse e-mail et activez d’abord ce compte de caisse."},400);
+  if(!state.shops.some(sh=>sh.active&&seller.shopIds.includes(sh.id)))return json({error:"Attribuez une boutique active à ce compte de caisse."},400);
   const salt=randomHex(32),hash=await sellerPasswordHash(body.password,salt);
   await env.DB.batch([
     env.DB.prepare("INSERT INTO seller_keys(seller_id,key_hash,created_at) VALUES(?,?,?) ON CONFLICT(seller_id) DO UPDATE SET key_hash=excluded.key_hash,created_at=excluded.created_at").bind(seller.id,"pbkdf2$"+salt+"$"+hash,Date.now()),
