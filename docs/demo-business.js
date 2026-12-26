@@ -79,7 +79,7 @@ function cancelSale(sh,v){
 }
 // Transfer plans are validated in full before changing either inventory.
 const transferRows=s=>Array.isArray(s.transfers)?s.transfers:[];
-const stockNetwork=s=>s.shops.map(sh=>({id:sh.id,name:sh.name,code:sh.code,active:sh.active,products:sh.products.filter(p=>p.track).map(p=>({id:p.id,name:p.name,brand:p.brand||"",category:p.category,sku:p.sku||"",stock:p.stock,active:p.active}))}));
+const stockNetwork=s=>s.shops.map(sh=>({id:sh.id,name:sh.name,code:sh.code,active:sh.active,products:sh.products.filter(p=>p.track).map(p=>({id:p.id,name:p.name,brand:p.brand||"",category:p.category,sku:p.sku||"",stock:p.stock,alert:p.alert??0,active:p.active}))}));
 function transferStock(s,u,b){
   const from=s.shops.find(x=>x.id===b.fromShopId&&x.active);
   if(!from)fail("Sélectionnez une boutique de départ active.");
