@@ -1,6 +1,10 @@
 import {demoRequest} from './demo.js';
 const isDemo=window.BC_CONFIG?.mode!=='production';
 const apiRequest=(path,opts={})=>isDemo?demoRequest(path,opts):fetch(path,{...opts,credentials:'same-origin'});
+// Bypass browser caches and release a stalled refresh after 15 seconds.
+const freshStore=(shopId='')=>apiRequest('/api/store'+(shopId?'?shopId='+encodeURIComponent(shopId):''),{cache:'no-store',signal:AbortSignal.timeout(15000)});
+const refreshError=e=>e.name==='TimeoutError'||e.name==='AbortError'?'Le serveur ne répond pas. Réessayez.':e instanceof TypeError?'Connexion indisponible. Vérifiez votre connexion.':e.message;
+
 function demoBanner(){
  if(!isDemo)return '';
  let link='';try{const u=new URL(window.BC_CONFIG.productionUrl);if(u.protocol==='https:')link=' <a href="'+esc(u.href)+'">Ouvrir l’application de production</a>';}catch{}
@@ -65,16 +69,17 @@ async function load(requestedShop,keepPage=false){
   const shopId=requestedShop||state?.shopId||'';
   busy=true;
   try{
-    const res=await apiRequest('/api/store'+(shopId?'?shopId='+encodeURIComponent(shopId):''));const data=await res.json();
+    const res=await freshStore(shopId);const data=await res.json();
     if(!res.ok){const error=new Error(data.error||'Chargement impossible.');error.status=res.status;throw error;}
     const changed=!state||data.shopId!==state.shopId;
     state=data;
     if(changed){cart={};received='';note='';category='';query='';stockQuery='';stockCategory='';salesQuery='';salesCashier='all';cashier=admin()?'admin':state.currentCashier.id;}
+    if(admin()&&cashier!=='admin'&&!state.cashiers.some(c=>c.id===cashier&&c.active))cashier='admin';
     if(!admin()&&!keepPage)page='dashboard';
     render();return true;
   }catch(e){
     if(e.status===401){state=null;cart={};showLogin(e.message,401);}
-    else if(state){toast(e.message,true);render();}
+    else if(state){toast(refreshError(e),true);render();}
     else showLogin(e.message,e.status||500);
     return false;
   }finally{busy=false;}
@@ -84,7 +89,7 @@ async function syncPOS({required=false}={}){
  const previous=state,shopId=previous.shopId;
  busy=true;
  try{
-  const res=await apiRequest('/api/store?shopId='+encodeURIComponent(shopId),{cache:'no-store'});
+  const res=await freshStore(shopId);
   const data=await res.json();
   if(!res.ok){
    if(res.status===401){state=null;cart={};showLogin(data.error||'Session expirée.');}
@@ -108,8 +113,23 @@ async function syncPOS({required=false}={}){
    if(changed){received='';updateCart();toast('Le prix ou le stock du panier a changé. Vérifiez le nouveau total avant d’encaisser.',true);}
   }
   return {ok:true,changed};
- }catch(e){if(required)toast('Connexion indisponible. Impossible de vérifier les prix avant l’encaissement.',true);return {ok:false,changed:false};}
+ }catch(e){if(required)toast(refreshError(e),true);return {ok:false,changed:false};}
  finally{busy=false;}
+}
+// All refresh buttons use the same workflow, including the point of sale.
+async function refreshData(){
+ if(!state)return;
+ if(busy){toast('Une opération est déjà en cours. Patientez un instant.');return;}
+ const buttons=()=>document.querySelectorAll('button[data-action="refresh"]');
+ const loading=on=>buttons().forEach(b=>{b.disabled=on;b.setAttribute('aria-busy',String(on));});
+ loading(true);toast('Actualisation des données…');
+ try{
+  if(page==='pos'){
+   const result=await syncPOS({required:true});
+   if(result.ok){render();if(!result.changed)toast('Données actualisées.');}
+  }else if(await load(state.shopId,true)){toast('Données actualisées.');}
+  // A temporary failure must not clear the session or the shopping cart.
+ }finally{loading(false);}
 }
 function refreshCashierPrices(){if(state&&!admin()&&page==='pos'&&!document.hidden&&!$('#modal-root')?.children.length)void syncPOS();}
 setInterval(refreshCashierPrices,15000);
@@ -568,6 +588,7 @@ document.addEventListener('click',async e=>{const btn=e.target.closest('[data-ac
  if(!busy&&!isDemo&&admin()&&act==='change-password')return changePasswordForm();
  if(act==='logout'&&!busy){if(isDemo){location.reload();return;}try{await authPost('logout');state=null;cart={};page='dashboard';showLogin();}catch(err){toast(err.message,true);}return;}
 
+ if(act==='refresh')return refreshData();
  if(!state||busy)return;
  if(act==='navigate'){if(btn.dataset.page==='globalStock'){networkShop='';networkQuery='';networkLevel='all';}return go(btn.dataset.page);}
  if(act==='go-pos')return go('pos');
@@ -585,7 +606,6 @@ document.addEventListener('click',async e=>{const btn=e.target.closest('[data-ac
  if(act==='global-stock-shop'&&admin()){networkShop=id;networkQuery='';networkLevel='all';go('globalStock');$('#network-rows')?.scrollIntoView({block:'start'});return;}
  if(act==='cart-jump'){const target=$('.cart');if(target)target.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'});return;}
  if(act==='menu'){mobileOpen=!mobileOpen;return render();}
- if(act==='refresh'){if(!await load(state.shopId,true)){state=null;cart={};received='';await load();}return;}
  if(act==='modal-close'){
   if($('#shop-form')?.dataset.transferDestination&&destinationDraft){const d=destinationDraft;destinationDraft=null;return transferForm(d.source,d.product,d.rows,d.note);}
   return closeModal();
