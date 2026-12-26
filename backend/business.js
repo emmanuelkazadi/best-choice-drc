@@ -63,18 +63,62 @@ function summary(s      ,sh     ){
   const sales=sh.sales.filter(v=>v.status==="paid"&&localDay(v.date)===localDay(new Date()));
   return {salesCount:sales.length,cdf:sales.filter(x=>x.currency==="CDF").reduce((n,v)=>n+v.total,0),usd:sales.filter(x=>x.currency==="USD").reduce((n,v)=>n+v.total,0),productCount:sh.products.filter(x=>x.active).length,lowStock:sh.products.filter(x=>x.active&&x.track&&x.stock<=x.alert).length,sellerCount:s.cashiers.filter(c=>c.active&&c.shopIds.includes(sh.id)).length};
 }
+// Requests are stored with the shop and the authenticated requester.
+const requestRows=sh=>Array.isArray(sh.requests)?sh.requests:[];
+function requestView(s,a,sh){
+ const shops=a.role==="admin"?s.shops:[sh];
+ return shops.flatMap(shop=>requestRows(shop).filter(r=>a.role==="admin"||r.cashierId===a.cashier.id).map(r=>({...r,shopId:shop.id,shopName:shop.name}))).sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
+}
+function review(r,status,user,note=""){
+ r.status=status;r.reviewedAt=new Date().toISOString();r.reviewedBy=user.id;r.reviewNote=note;
+}
+function cancelSale(sh,v){
+ if(!v||v.status!=="paid")fail("Vente non disponible dans cette boutique.");
+ for(const i of v.items){const p=sh.products.find(x=>x.id===i.id);if(i.track&&p?.track)p.stock+=i.quantity;}
+ v.status="void";v.voidDate=new Date().toISOString();
+}
 function view(s      ,u     ,shopId         ){
   const a=access(s,u),sh=chooseShop(s,u,shopId),isAdmin=a.role==="admin";
   const shops=a.shops.map(x=>({id:x.id,name:x.name,code:x.code,location:x.location,active:x.active,...(isAdmin?summary(s,x):{})}));
   const team=isAdmin?s.cashiers:a.cashier?[a.cashier]:[];
-  return {role:a.role,currentCashier:a.cashier,companyName:s.name,shopId:sh.id,shopName:sh.name,shopCode:sh.code,shopLocation:sh.location,shopActive:sh.active,shops,team,categories:categories(s),products:isAdmin?sh.products:sh.products.filter(x=>x.active).map(x=>({...x,cost:null})),cashiers:isAdmin?s.cashiers.filter(c=>c.shopIds.includes(sh.id)):team,sales:isAdmin?sh.sales:sh.sales.filter(x=>x.cashierId===a.cashier?.id).map(x=>({...x,items:x.items.map(i=>({...i,cost:null}))}))};
+  return {role:a.role,currentCashier:a.cashier,companyName:s.name,shopId:sh.id,shopName:sh.name,shopCode:sh.code,shopLocation:sh.location,shopActive:sh.active,shops,team,requests:requestView(s,a,sh),categories:categories(s),products:isAdmin?sh.products:sh.products.filter(x=>x.active).map(x=>({...x,cost:null})),cashiers:isAdmin?s.cashiers.filter(c=>c.shopIds.includes(sh.id)):team,sales:isAdmin?sh.sales:sh.sales.filter(x=>x.cashierId===a.cashier?.id).map(x=>({...x,items:x.items.map(i=>({...i,cost:null}))}))};
 }
 
 function mutate(s      ,u     ,b                       ){
   const a=access(s,u),action=b.action;
-  if(action!=="sale"&&a.role!=="admin")fail("Action réservée à l’administrateur.");
+  if(!["sale","requestCreate"].includes(action)&&a.role!=="admin")fail("Action réservée à l’administrateur.");
   const sh=chooseShop(s,u,b.shopId);
-  if(action==="shop"){
+  if(action==="requestCreate"){
+    if(a.role!=="cashier")fail("Seul un compte de caisse peut soumettre une demande.");
+    if(!sh.active)fail("Cette boutique est archivée.");
+    const kind=b.kind,reason=str(b.reason,300);
+    if(!reason)fail("Le motif est obligatoire.");
+    const r={id:crypto.randomUUID(),kind,reason,cashierId:a.cashier.id,cashierName:a.cashier.name,createdAt:new Date().toISOString(),status:"pending"};
+    if(kind==="void"){
+      const v=sh.sales.find(v=>v.id===b.saleId&&v.cashierId===a.cashier.id&&v.status==="paid");
+      if(!v)fail("Vous ne pouvez demander que l’annulation de vos propres ventes encaissées.");
+      if(requestRows(sh).some(x=>x.kind==="void"&&x.saleId===v.id&&x.status==="pending"))fail("Une demande d’annulation est déjà en attente pour cette vente.");
+      Object.assign(r,{saleId:v.id,saleNumber:v.number,amount:v.total,currency:v.currency});
+    }else if(kind==="expense"){
+      if(!["CDF","USD"].includes(b.currency))fail("Devise invalide.");
+      Object.assign(r,{amount:integer(b.amount,1,1000000000),currency:b.currency});
+    }else fail("Type de demande invalide.");
+    if(!Array.isArray(sh.requests))sh.requests=[];
+    sh.requests.unshift(r);
+  }else if(action==="requestReview"){
+    const target=s.shops.find(x=>x.id===b.requestShopId);
+    const r=target&&requestRows(target).find(x=>x.id===b.id);
+    if(!r||r.status!=="pending")fail("Cette demande a déjà été traitée ou est introuvable.");
+    const decision=b.decision,note=str(b.note,300);
+    if(!["approved","rejected"].includes(decision))fail("Décision invalide.");
+    if(decision==="rejected"&&!note)fail("Indiquez le motif du refus.");
+    if(decision==="approved"&&r.kind==="void"){
+      const v=target.sales.find(v=>v.id===r.saleId&&v.cashierId===r.cashierId);
+      cancelSale(target,v);
+    }
+    // Approved expenses are recorded separately; approval is not a payment.
+    review(r,decision,u,note);
+  }else if(action==="shop"){
     const old=s.shops.find(x=>x.id===b.id);
     if(b.id&&!old)fail("Boutique introuvable.");
     const name=str(b.name),code=str(b.code,16).toUpperCase(),location=str(b.location,120);
@@ -142,9 +186,9 @@ function mutate(s      ,u     ,b                       ){
     const sale     ={id:crypto.randomUUID(),number:sh.code+"-V-"+String(sh.nextSale++).padStart(5,"0"),date:new Date().toISOString(),cashierId,cashierName:c?.name||"Administrateur",items,currency,total,payment,received,note:str(b.note,300),status:"paid",shopName:sh.name,shopCode:sh.code};
     sh.sales.unshift(sale);return {saleId:sale.id,shopId:sh.id};
   }else if(action==="void"){
-    const v=sh.sales.find(x=>x.id===b.id);if(!v||v.status!=="paid")fail("Vente non disponible dans cette boutique.");
-    for(const i of v.items){const p=sh.products.find(x=>x.id===i.id);if(i.track&&p?.track)p.stock+=i.quantity;}
-    v.status="void";v.voidDate=new Date().toISOString();
+    const v=sh.sales.find(x=>x.id===b.id);
+    cancelSale(sh,v);
+    for(const r of requestRows(sh))if(r.kind==="void"&&r.saleId===v.id&&r.status==="pending")review(r,"approved",u,"Annulation effectuée par l’administrateur.");
   }else fail("Action inconnue.");
   return {shopId:sh.id};
 }
