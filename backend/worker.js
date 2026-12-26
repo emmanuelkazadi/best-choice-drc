@@ -1,5 +1,5 @@
 import {json,getStore,postStore,readStore} from './store.js';
-import {identity,login,logout,sellerCode,revokeSeller,forgotPassword,resetPassword,changePassword} from './auth.js';
+import {identity,login,logout,sellerCode,sellerPassword,revokeSeller,forgotPassword,resetPassword,changePassword} from './auth.js';
 const sameOrigin=(req)=>{const origin=req.headers.get("Origin");const site=req.headers.get("Sec-Fetch-Site");return (!origin||origin===new URL(req.url).origin)&&(!site||site==="same-origin"||site==="none")};
 const secure=(response,extra={})=>{const h=new Headers(response.headers);h.set("X-Content-Type-Options","nosniff");h.set("Referrer-Policy","same-origin");h.set("X-Frame-Options","DENY");h.set("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");for(const [k,v] of Object.entries(extra))h.set(k,v);return new Response(response.body,{status:response.status,headers:h})};
 export default {async fetch(req,env){
@@ -22,6 +22,7 @@ export default {async fetch(req,env){
   const user=await identity(req,env);
   if(!user)return secure(json({error:"Connexion requise."},401));
   if(path==="/api/auth/change-password"&&req.method==="POST")return secure(await changePassword(b,user,req,env));
+  if(path==="/api/auth/seller-password"&&req.method==="POST")return secure(await sellerPassword(b,user,env));
   if(path==="/api/auth/seller-code"&&req.method==="POST")return secure(await sellerCode(b,user,env));
   if(path==="/api/store"&&req.method==="GET")return secure(await getStore(req,user,env));
   if(path==="/api/store"&&req.method==="POST"){
