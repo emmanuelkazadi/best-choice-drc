@@ -158,7 +158,7 @@ function mutate(s      ,u     ,b                       ){
     if(sku&&sh.products.some(x=>x.sku.toLowerCase()===sku.toLowerCase()&&x.id!==old?.id))fail("Cette référence est déjà utilisée dans cette boutique.");
     if(old&&b.originalStock!==undefined&&Number(b.originalStock)!==old.stock)fail("Le stock a changé. Actualisez avant de modifier cet article.");
     const track=b.track!==false;
-    const product        ={id:old?.id||crypto.randomUUID(),name,category:registerCategory(s,category),sku,currency,price:integer(b.price,1),cost:b.cost===null||b.cost===""?null:integer(b.cost),stock:track?integer(b.stock,0,1000000):0,alert:integer(b.alert,0,1000000),active:old?.active??true,track};
+    const product        ={id:old?.id||crypto.randomUUID(),name,category:registerCategory(s,category),brand:str(b.brand===undefined?old?.brand:b.brand,60),sku,currency,price:integer(b.price,1),cost:b.cost===null||b.cost===""?null:integer(b.cost),stock:track?integer(b.stock,0,1000000):0,alert:integer(b.alert,0,1000000),active:old?.active??true,track};
     if(old)Object.assign(old,product);else sh.products.push(product);
   }else if(action==="productStatus"){
     if(!sh.active)fail("Cette boutique est archivée.");
