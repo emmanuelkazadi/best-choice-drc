@@ -169,29 +169,48 @@ function transfers(){
  '<section class="panel"><div class="panel-head"><div><h2>Stock par boutique</h2><p>Disponibilité actuelle dans le réseau</p></div></div><div class="toolbar">'+searchBox('network-search',networkQuery,'Rechercher par article, marque ou référence…')+select('network-shop',[['','Toutes les boutiques'],...all.map(sh=>[sh.id,sh.name+(sh.active?'':' (archivée)')])],networkShop)+'</div><div id="network-rows">'+networkRows()+'</div></section>'+
  '<section class="panel recent"><div class="panel-head"><div><h2>Historique des transferts</h2><p>Mouvements enregistrés entre boutiques</p></div></div>'+(history.length?'<div class="table-wrap"><table><thead><tr><th>Date</th><th>Article</th><th>Départ</th><th>Destination</th><th>Quantité</th><th>Motif</th></tr></thead><tbody>'+history.map(r=>'<tr><td>'+esc(dateShort(r.createdAt))+' '+esc(time(r.createdAt))+'</td><td><strong>'+esc(r.productName)+'</strong><br><small>'+esc([r.brand,r.sku].filter(Boolean).join(' · '))+'</small></td><td>'+esc(r.fromName)+'</td><td>'+esc(r.toName)+'</td><td class="amount">'+r.quantity+'</td><td>'+esc(r.note||'—')+'</td></tr>').join('')+'</tbody></table></div>':empty('package','Aucun transfert enregistré','Les mouvements de stock apparaîtront ici.'))+'</section>';
 }
-function transferForm(sourceId=state.shopId,productId=''){
+let destinationDraft=null;
+function destinationOptions(source){
+ return network().filter(sh=>sh.active&&sh.id!==source);
+}
+function destinationRows(){
+ const f=$('#transfer-form');if(!f)return [];
+ return [...f.querySelectorAll('[data-destination-row]')].map(row=>({shopId:row.querySelector('select').value,quantity:row.querySelector('input').value}));
+}
+function renderDestinations(rows){
+ const f=$('#transfer-form');if(!f)return;
+ const source=f.elements.source.value,product=network().find(sh=>sh.id===source)?.products.find(p=>p.id===f.elements.product.value);
+ const available=destinationOptions(source),selected=new Set(rows.map(r=>r.shopId).filter(Boolean));
+ $('#transfer-destinations').innerHTML=available.length?rows.map((r,i)=>'<div class="field full" data-destination-row="'+i+'" style="border:1px solid var(--border,#dce3eb);border-radius:10px;padding:12px;margin-bottom:10px"><label class="field">Boutique de destination '+(i+1)+'<select name="destination" required>'+options([['','Sélectionner la boutique destinataire'],...available.filter(sh=>sh.id===r.shopId||!selected.has(sh.id)).map(sh=>[sh.id,sh.name+' · '+sh.code])],r.shopId)+'</select></label><label class="field">Quantité à transférer<input name="allocation" type="number" min="1" max="'+(product?.stock||0)+'" step="1" placeholder="0" value="'+esc(r.quantity??'')+'" required '+(!product?'disabled':'')+'></label>'+(rows.length>1?'<button class="btn secondary small" type="button" data-action="transfer-remove-destination" data-index="'+i+'">Retirer cette destination</button>':'')+'</div>').join(''):'<div class="info-box"><div><strong>Aucune autre boutique active</strong><p>Créez une boutique destinataire pour pouvoir transférer du stock.</p></div></div>';
+ $('#transfer-add-destination').hidden=available.length===0||rows.length>=available.length;
+ transferPreview();
+}
+function transferForm(sourceId=state.shopId,productId='',rows=null,note=''){
  const shops=network().filter(sh=>sh.active);
- if(shops.length<2)return toast('Créez au moins deux boutiques actives pour transférer du stock.',true);
+ if(!shops.length)return toast('Créez une boutique active.',true);
  const source=shops.find(sh=>sh.id===sourceId)||shops[0],products=source.products.filter(p=>p.active&&p.stock>0);
  const product=products.find(p=>p.id===productId)||products[0];
- const destinations=shops.filter(sh=>sh.id!==source.id);
- modal('Transfert / répartition du stock','Choisissez un article et attribuez les quantités à une ou plusieurs boutiques. Une fiche sera créée si nécessaire.',
+ modal('Transfert / répartition du stock','Sélectionnez la boutique de départ, l’article et les boutiques de destination.',
  '<form id="transfer-form" data-operation="'+esc(crypto.randomUUID())+'"><div class="modal-body form-grid">'+
  '<label class="field full">Boutique de départ<select id="transfer-source" name="source" required>'+options(shops.map(sh=>[sh.id,sh.name]),source.id)+'</select></label>'+
  '<label class="field full">Article à transférer<select id="transfer-product" name="product" required>'+options(products.length?products.map(p=>[p.id,p.name+(p.brand?' · '+p.brand:'')+(p.sku?' · '+p.sku:'')+' — '+p.stock+' disponible(s)']):[['','Aucun article disponible']],product?.id||'')+'</select></label>'+
- '<div class="field full"><strong>Quantités à envoyer</strong><small>Indiquez 0 pour les boutiques non concernées.</small></div>'+
- destinations.map(sh=>'<label class="field full">'+esc(sh.name)+'<input type="number" name="allocation" data-shop="'+esc(sh.id)+'" min="0" max="'+(product?.stock||0)+'" step="1" value="0" required '+(!product?'disabled':'')+'></label>').join('')+
+ '<div class="field full"><strong>Destinations du transfert</strong><div id="transfer-destinations"></div><button type="button" id="transfer-add-destination" class="btn secondary" data-action="transfer-add-destination">'+icon('plus',18)+' Ajouter une destination</button><button type="button" class="btn secondary" data-action="transfer-create-destination">'+icon('store',18)+' Créer une boutique destinataire</button></div>'+
  '<div class="info-box field full"><div><strong id="transfer-total">0 unité(s) à transférer</strong><p id="transfer-remaining">Stock restant au départ : '+(product?.stock||0)+'</p></div></div>'+
- '<label class="field full">Motif / note (facultatif)<input name="note" maxlength="300" placeholder="Ex. Réapprovisionnement"></label></div>'+
+ '<label class="field full">Motif / note (facultatif)<input name="note" maxlength="300" placeholder="Ex. Réapprovisionnement" value="'+esc(note)+'"></label></div>'+
  '<div class="modal-footer"><button type="button" class="btn secondary" data-action="modal-close">Annuler</button><button type="submit" class="btn primary" id="transfer-submit" disabled>Confirmer le transfert</button></div></form>');
+ const available=destinationOptions(source.id);
+ const initial=(rows||[{shopId:'',quantity:''}]).filter(r=>!r.shopId||available.some(sh=>sh.id===r.shopId)).slice(0,available.length);
+ renderDestinations(initial.length?initial:[{shopId:'',quantity:''}]);
 }
 function transferPreview(){
  const f=$('#transfer-form');if(!f)return;
  const source=network().find(sh=>sh.id===f.elements.source.value),p=source?.products.find(x=>x.id===f.elements.product.value);
- const qty=[...f.querySelectorAll('[data-shop]')].map(el=>Number(el.value)),total=qty.reduce((n,x)=>n+x,0),valid=!!p&&qty.every(x=>Number.isInteger(x)&&x>=0)&&total>0&&total<=p.stock;
+ const rows=destinationRows(),qty=rows.map(r=>Number(r.quantity)),total=qty.reduce((n,x)=>n+x,0);
+ const allowed=destinationOptions(source?.id),ids=rows.map(r=>r.shopId),valid=!!p&&rows.length>0&&new Set(ids).size===ids.length&&ids.every(id=>allowed.some(sh=>sh.id===id))&&qty.every(x=>Number.isInteger(x)&&x>0)&&total<=p.stock;
  $('#transfer-total').textContent=total+' unité(s) à transférer';
  $('#transfer-remaining').textContent=p&&total>p.stock?'Stock insuffisant : '+p.stock+' disponible(s)':'Stock restant au départ : '+((p?.stock||0)-total);
  $('#transfer-submit').disabled=!valid;
+ return valid;
 }
 function cashiers(){const team=state.team||[],active=team.filter(c=>c.active),assigned=(c)=>c.shopIds.map(id=>state.shops.find(sh=>sh.id===id)).filter(Boolean);return heading('Caissiers & accès','Gérez les profils de caisse et leurs autorisations par boutique.',actionBtn('Ajouter un(e) caissier(ère)','cashier-new'))+'<div class="metrics three">'+metric('Caissiers',String(team.length),'Profils de l’entreprise','users','purple')+metric('Caissiers actifs',String(active.length),'Profils autorisés','circle-check','mint')+metric('Boutiques actives',String(state.shops.filter(sh=>sh.active).length),'Points de vente disponibles','store','blue')+'</div><section class="panel"><div class="panel-head"><div><h2>Équipe commerciale</h2><p>Affectations, accès individuels et statut de chaque caissier(ère)</p></div></div>'+(team.length?'<div class="table-wrap"><table><thead><tr><th>Caissier(ère)</th><th>E-mail de connexion</th><th>Boutiques attribuées</th><th>Rôle</th><th>Statut</th><th>Actions</th></tr></thead><tbody>'+team.map(c=>'<tr><td><div class="table-product"><span class="avatar cashier-avatar">'+esc(initials(c.name))+'</span><strong>'+esc(c.name)+'</strong></div></td><td>'+esc(c.email||'Sans connexion individuelle')+'</td><td><div class="assignment-tags">'+assigned(c).map(sh=>'<span class="assignment-tag '+(!sh.active?'archived':'')+'">'+esc(sh.name)+'</span>').join('')+'</div></td><td>Caissier(ère)</td><td><span class="status '+(c.active?'good':'muted')+'">'+(c.active?'Actif':'Inactif')+'</span></td><td><div class="table-actions">'+(!isDemo&&c.active&&c.email?'<button class="btn secondary seller-code" title="Définir le mot de passe" data-action="seller-password" data-id="'+esc(c.id)+'">Mot de passe</button>':'')+'<button class="icon-btn" title="Modifier les accès" data-action="cashier-edit" data-id="'+esc(c.id)+'" aria-label="Modifier les accès de '+esc(c.name)+'">'+icon('pencil',18)+'</button><button class="icon-btn" title="'+(c.active?'Désactiver':'Activer')+'" data-action="cashier-status" data-id="'+esc(c.id)+'" aria-label="'+(c.active?'Désactiver':'Activer')+'">'+icon(c.active?'archive':'refresh-cw',18)+'</button></div></td></tr>').join('')+'</tbody></table></div>':empty('users','Aucun compte de caisse créé','Ajoutez les personnes qui effectueront les ventes dans les boutiques.',actionBtn('Créer un compte de caisse','cashier-new','plus')))+'</section><div class="access-summary"><section class="panel access-card"><div class="metric-icon purple">'+icon('settings',21)+'</div><div><h2>Administrateur</h2><p>Accès à toutes les boutiques, stocks, ventes, rapports, paramètres et gestion des caissiers et caissières.</p></div></section><section class="panel access-card"><div class="metric-icon mint">'+icon('shopping-cart',21)+'</div><div><h2>Caissier(ère)</h2><p>Encaissement et consultation de ses propres ventes, uniquement dans ses boutiques attribuées. Les prix d’achat et rapports globaux restent privés.</p></div></section></div><div class="info-box">'+icon('users',22)+'<div><strong>Activer une connexion individuelle</strong><p>Renseignez l’e-mail du compte de caisse et cochez les boutiques autorisées. Choisissez son mot de passe directement dans le formulaire et transmettez-le en privé. Vous pouvez aussi renouveler son mot de passe depuis la liste.</p></div></div>';}
 function shops(){
@@ -245,12 +264,25 @@ document.addEventListener('click',async e=>{const btn=e.target.closest('[data-ac
  if(act==='cart-jump'){const target=$('.cart');if(target)target.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'});return;}
  if(act==='menu'){mobileOpen=!mobileOpen;return render();}
  if(act==='refresh'){if(!await load(state.shopId,true)){state=null;cart={};received='';await load();}return;}
- if(act==='modal-close')return closeModal();
+ if(act==='modal-close'){
+  if($('#shop-form')?.dataset.transferDestination&&destinationDraft){const d=destinationDraft;destinationDraft=null;return transferForm(d.source,d.product,d.rows,d.note);}
+  return closeModal();
+ }
  if(act==='shop-new')return shopForm();
  if(act==='shop-edit')return shopForm(state.shops.find(sh=>sh.id===id));
  if(act==='shop-open')return switchShop(id,true);
  if(act==='shop-status'){const sh=state.shops.find(sh=>sh.id===id);if(sh&&confirm(sh.active?'Archiver cette boutique ? Les ventes et le stock restent conservés.':'Réactiver cette boutique ?')){if(await send({action:'shopStatus',id,active:!sh.active},'Boutique mise à jour.'))render();}return;}
  if(act==='transfer-new'&&admin())return transferForm();
+ if(act==='transfer-add-destination'&&admin()){
+  const rows=destinationRows(),f=$('#transfer-form');
+  if(f&&rows.length<destinationOptions(f.elements.source.value).length){rows.push({shopId:'',quantity:''});renderDestinations(rows);}return;
+ }
+ if(act==='transfer-remove-destination'&&admin()){const rows=destinationRows();rows.splice(Number(btn.dataset.index),1);renderDestinations(rows);return;}
+ if(act==='transfer-create-destination'&&admin()){
+  const f=$('#transfer-form');if(!f)return;
+  destinationDraft={source:f.elements.source.value,product:f.elements.product.value,rows:destinationRows(),note:f.elements.note.value};
+  shopForm();$('#shop-form').dataset.transferDestination='true';return;
+ }
  if(act==='transfer-product'&&admin())return transferForm(state.shopId,id);
  if(act==='transfer-network'&&admin())return transferForm(btn.dataset.source,id);
  if(act==='categories-manage'&&admin())return categoryManager();
@@ -277,15 +309,15 @@ document.addEventListener('click',async e=>{const btn=e.target.closest('[data-ac
  if(act==='export')return exportCSV();
  if(act==='show-all-dates'){dateFrom='';dateTo='';render();return;}
 });
-document.addEventListener('input',e=>{const el=e.target;if(el.matches('#transfer-form input[data-shop]'))return transferPreview();if(el.id==='network-search'){networkQuery=el.value;$('#network-rows').innerHTML=networkRows();return;}if(el.id==='product-search'){query=el.value;$('#pos-products').innerHTML=posProducts();}else if(el.id==='stock-search'){stockQuery=el.value;$('#stock-rows').innerHTML=stockRows();}else if(el.id==='sales-search'){salesQuery=el.value;$('#sales-table').innerHTML=salesTable(filteredSales());}else if(el.id==='received'){received=el.value;const items=currentCart();const total=items.reduce((n,i)=>n+i.p.price*i.quantity,0),cur=items[0]?.p.currency||'CDF';$('#change').textContent=fmt(Math.max(0,(received===''?total:Math.round(Number(received)*(cur==='USD'?100:1)))-total),cur);}});
-document.addEventListener('change',e=>{const el=e.target;if(el.id==='transfer-source')return transferForm(el.value);if(el.id==='transfer-product')return transferForm($('#transfer-source').value,el.value);if(el.id==='network-shop'){networkShop=el.value;return render();}if(el.id==='product-category'){
+document.addEventListener('input',e=>{const el=e.target;if(el.matches('#transfer-form input[name=allocation]'))return transferPreview();if(el.id==='network-search'){networkQuery=el.value;$('#network-rows').innerHTML=networkRows();return;}if(el.id==='product-search'){query=el.value;$('#pos-products').innerHTML=posProducts();}else if(el.id==='stock-search'){stockQuery=el.value;$('#stock-rows').innerHTML=stockRows();}else if(el.id==='sales-search'){salesQuery=el.value;$('#sales-table').innerHTML=salesTable(filteredSales());}else if(el.id==='received'){received=el.value;const items=currentCart();const total=items.reduce((n,i)=>n+i.p.price*i.quantity,0),cur=items[0]?.p.currency||'CDF';$('#change').textContent=fmt(Math.max(0,(received===''?total:Math.round(Number(received)*(cur==='USD'?100:1)))-total),cur);}});
+document.addEventListener('change',e=>{const el=e.target;if(el.id==='transfer-source')return transferForm(el.value,'',null,$('#transfer-form').elements.note.value);if(el.id==='transfer-product')return transferForm($('#transfer-source').value,el.value,destinationRows().map(r=>({...r,quantity:''})),$('#transfer-form').elements.note.value);if(el.matches('#transfer-form select[name=destination]'))return renderDestinations(destinationRows());if(el.id==='network-shop'){networkShop=el.value;return render();}if(el.id==='product-category'){
  const box=$('#product-new-category'),input=box.querySelector('input'),isNew=el.value==='new';box.hidden=!isNew;input.disabled=!isNew;if(isNew)input.focus();return;
  }switch(el.id){case'shop-select':switchShop(el.value);return;case'cashier-select':cashier=el.value;return;case'chart-currency':chartCurrency=el.value;break;case'stock-filter':stockFilter=el.value;break;case'stock-category':stockCategory=el.value;break;case'date-from':dateFrom=el.value;break;case'date-to':dateTo=el.value;break;case'sales-cashier':salesCashier=el.value;break;case'sales-status':salesStatus=el.value;break;case'report-currency':reportCurrency=el.value;break;case'request-filter':requestFilter=el.value;break;default:return;}render();});
 document.addEventListener('submit',async e=>{const f=e.target;
  if(f.id==='transfer-form'){
   e.preventDefault();if(busy||!admin())return;
-  const allocations=[...f.querySelectorAll('[data-shop]')].map(el=>({shopId:el.dataset.shop,quantity:Number(el.value)})).filter(a=>a.quantity>0);
-  if(!allocations.length)return toast('Indiquez une quantité à transférer.',true);
+  const allocations=destinationRows().map(r=>({shopId:r.shopId,quantity:Number(r.quantity)}));
+  if(!transferPreview())return toast('Sélectionnez les destinations et vérifiez les quantités.',true);
   if(!confirm('Confirmer ce mouvement de stock ? Les quantités seront déduites et ajoutées immédiatement.'))return;
   if(await send({action:'stockTransfer',fromShopId:f.elements.source.value,productId:f.elements.product.value,operationId:f.dataset.operation,allocations,note:f.elements.note.value},'Transfert de stock enregistré.')){closeModal();page='transfers';render();}
   return;
@@ -360,6 +392,6 @@ if(f.id==='cashier-form'){
  finally{busy=false;}
  return;
 }
-if(f.id==='login-form'){e.preventDefault();if(busy||isDemo)return;busy=true;const data=Object.fromEntries(new FormData(f).entries());try{await authPost('login',data);f.reset();state=null;page='dashboard';}catch(err){toast(err.message,true);return;}finally{busy=false;}await load();return;}if(!['product-form','settings-form','shop-form'].includes(f.id))return;e.preventDefault();if(busy)return;const data=Object.fromEntries(new FormData(f).entries());let body;if(f.id==='product-form'){const choice=data.categoryChoice,selected=choice==='new'?(data.newCategory||'').trim():(choice?.startsWith('cat:')?choice.slice(4):'');if(!selected)return toast('Sélectionnez ou créez une catégorie.',true);data.category=selected;delete data.categoryChoice;delete data.newCategory;const factor=data.currency==='USD'?100:1;const price=Number(data.price)*factor;const cost=data.cost===''?null:Number(data.cost)*factor;if(!Number.isFinite(price)||price<=0||Math.abs(price-Math.round(price))>0.00001||(cost!==null&&Math.abs(cost-Math.round(cost))>0.00001))return toast('Vérifiez les montants et la devise.',true);body={...data,id:f.dataset.id,action:'product',...(f.dataset.id?{originalStock:Number(f.dataset.originalStock)}:{}),price:Math.round(price),cost:cost===null?null:Math.round(cost),stock:Number(data.stock),alert:Number(data.alert),track:data.track==='on'};}else if(f.id==='shop-form'){if(!f.dataset.id&&Object.keys(cart).length&&!confirm('Créer une boutique et vider le panier actuel ?'))return;body={...data,id:f.dataset.id,action:'shop'};}else body={action:'settings',name:data.name};if(await send(body,'Informations enregistrées.')){closeModal();if(f.id==='shop-form')page='shops';render();}});
+if(f.id==='login-form'){e.preventDefault();if(busy||isDemo)return;busy=true;const data=Object.fromEntries(new FormData(f).entries());try{await authPost('login',data);f.reset();state=null;page='dashboard';}catch(err){toast(err.message,true);return;}finally{busy=false;}await load();return;}if(!['product-form','settings-form','shop-form'].includes(f.id))return;e.preventDefault();if(busy)return;const data=Object.fromEntries(new FormData(f).entries());let body;if(f.id==='product-form'){const choice=data.categoryChoice,selected=choice==='new'?(data.newCategory||'').trim():(choice?.startsWith('cat:')?choice.slice(4):'');if(!selected)return toast('Sélectionnez ou créez une catégorie.',true);data.category=selected;delete data.categoryChoice;delete data.newCategory;const factor=data.currency==='USD'?100:1;const price=Number(data.price)*factor;const cost=data.cost===''?null:Number(data.cost)*factor;if(!Number.isFinite(price)||price<=0||Math.abs(price-Math.round(price))>0.00001||(cost!==null&&Math.abs(cost-Math.round(cost))>0.00001))return toast('Vérifiez les montants et la devise.',true);body={...data,id:f.dataset.id,action:'product',...(f.dataset.id?{originalStock:Number(f.dataset.originalStock)}:{}),price:Math.round(price),cost:cost===null?null:Math.round(cost),stock:Number(data.stock),alert:Number(data.alert),track:data.track==='on'};}else if(f.id==='shop-form'){if(!f.dataset.id&&Object.keys(cart).length&&!confirm('Créer une boutique et vider le panier actuel ?'))return;body={...data,id:f.dataset.id,action:'shop'};}else body={action:'settings',name:data.name};if(await send(body,'Informations enregistrées.')){closeModal();if(f.id==='shop-form'&&f.dataset.transferDestination&&destinationDraft){const d=destinationDraft;destinationDraft=null;const rows=d.rows.filter(r=>r.shopId);rows.push({shopId:state.shopId,quantity:''});page='transfers';render();return transferForm(d.source,d.product,rows,d.note);}if(f.id==='shop-form')page='shops';render();}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal();});
 if(!isDemo&&/^#reset=[0-9a-f]{64}$/.test(location.hash)){resetToken=location.hash.slice(7);history.replaceState(null,'',location.pathname+location.search);passwordScreen(true);}else load();
