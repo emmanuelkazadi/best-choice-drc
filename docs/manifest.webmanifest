@@ -1,0 +1,21 @@
+{
+  "id": "./",
+  "name": "BEST CHOICE DRC",
+  "short_name": "Best Choice",
+  "description": "Gestion commerciale, caisse, stocks et ventes",
+  "lang": "fr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#201b38",
+  "background_color": "#f6f4fa",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "type": "image/svg+xml",
+      "sizes": "192x192 512x512 any",
+      "purpose": "any"
+    }
+  ]
+}
