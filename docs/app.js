@@ -223,6 +223,35 @@ function dashboardScopeMatch(row){return dashboardShop==='all'||row.shopId===das
 function dashboardSales(){
  return (state.reportSales||state.sales.map(v=>({...v,shopId:state.shopId,shopName:v.shopName||state.shopName,shopCode:v.shopCode||state.shopCode}))).filter(dashboardScopeMatch);
 }
+// Current physical stock valued at the current recorded unit prices.
+function stockValue(products,shopId='all'){
+ const result={CDF:{cost:0,sale:0,units:0,missing:0},USD:{cost:0,sale:0,units:0,missing:0}};
+ for(const p of products){
+  if(!p.track||!Number.isSafeInteger(p.stock)||p.stock<=0||(shopId!=='all'&&p.shopId!==shopId)||!Object.hasOwn(result,p.currency))continue;
+  const v=result[p.currency];
+  v.units+=p.stock;
+  v.sale+=p.stock*p.price;
+  if(p.cost==null||!Number.isFinite(p.cost)||p.cost<0)v.missing+=p.stock;
+  else v.cost+=p.stock*p.cost;
+ }
+ return result;
+}
+function stockCostLabel(v,c){
+ return v.units>0&&v.missing===v.units?'Non renseigné':fmt(v.cost,c)+(v.missing?' (partiel)':'');
+}
+function stockValueDashboard(shopList){
+ const register=state.productRegister??state.products.map(p=>({...p,shopId:state.shopId}));
+ const value=stockValue(register,dashboardShop);
+ const costNote=v=>v.missing?v.missing+' unité(s) sans prix d’achat · montant connu':'Quantité × prix d’achat enregistré';
+ const cards=['CDF','USD'].map(c=>metric('Valeur du stock au coût '+(c==='CDF'?'FC':'USD'),stockCostLabel(value[c],c),costNote(value[c]),'package','blue')).join('')+
+  ['CDF','USD'].map(c=>metric('Valeur du stock à la vente '+(c==='CDF'?'FC':'USD'),fmt(value[c].sale,c),'Quantité × prix de vente actuel','banknote','mint')).join('');
+ const rows=shopList.map(sh=>{
+  const x=stockValue(register,sh.id);
+  return ['<strong>'+esc(sh.name)+'</strong>'+(sh.active?'':' <small>(archivée)</small>'),stockCostLabel(x.CDF,'CDF'),stockCostLabel(x.USD,'USD'),fmt(x.CDF.sale,'CDF'),fmt(x.USD.sale,'USD'),x.CDF.missing+x.USD.missing];
+ });
+ return '<section class="panel recent"><div class="panel-head"><div><h2>Valeur du stock actuel</h2><p>Stock physique suivi, y compris le stock conservé des articles et boutiques archivés. Indépendant de la période des ventes.</p></div></div><div class="metrics" style="padding:0 16px;margin-bottom:16px">'+cards+'</div></section>'+
+  reportSection('Valeur du stock par boutique','Montants séparés par devise, sans conversion. Le coût d’achat est partiel si des prix manquent.',['Boutique','Coût d’achat FC','Coût d’achat USD','Valeur de vente FC','Valeur de vente USD','Unités sans coût'],rows,'Aucune boutique');
+}
 function dashboard(){
  if(!admin())return cashierDashboard();
  const full=dashboardSales(),rows=full.filter(v=>dashboardPeriodMatch(v.date)).sort((a,b)=>b.date.localeCompare(a.date)),valid=paid(rows),voided=rows.filter(v=>v.status==='void');
@@ -239,6 +268,7 @@ function dashboard(){
  '<section class="panel report-filters"><div class="filters"><label>Boutique'+select('dashboard-shop',[['all','Toutes les boutiques'],...state.shops.map(sh=>[sh.id,sh.name+(sh.active?'':' (archivée)')])],dashboardShop)+'</label><label>Période'+select('dashboard-period',[['all','Toutes les dates'],['today','Aujourd’hui'],['week','7 derniers jours'],['month','Ce mois-ci']],dashboardPeriod)+'</label><button class="btn secondary" data-action="navigate" data-page="requests">Demandes'+(pendingRequests().length?' ('+pendingRequests().length+')':'')+'</button></div></section>'+
  '<div class="metrics">'+metric('Chiffre d’affaires FC',fmt(totals(valid,'CDF'),'CDF'),'Ventes encaissées','banknote','purple')+metric('Chiffre d’affaires USD',fmt(totals(valid,'USD'),'USD'),'Ventes encaissées','circle-dollar-sign','mint')+metric('Transactions',String(valid.length),countItems(valid)+' articles vendus','receipt','blue')+metric('Ventes annulées',String(voided.length),'Exclues du chiffre d’affaires','receipt','orange')+'</div>'+
  '<div class="metrics three">'+metric('Dépenses approuvées FC',fmt(expenseTotal(expenses,'CDF'),'CDF'),'Validées, pas nécessairement payées','wallet','orange')+metric('Dépenses approuvées USD',fmt(expenseTotal(expenses,'USD'),'USD'),'Validées, pas nécessairement payées','wallet','orange')+metric('Alertes de stock',String(stockWarnings),'Stock faible ou épuisé · état actuel','triangle-alert','orange')+'</div>'+
+ stockValueDashboard(shopList)+
  reportSection('Synthèse financière','Marge brute calculée uniquement avec les prix d’achat connus des ventes enregistrées.',['Devise','Chiffre d’affaires','Coût des articles vendu connu','Marge brute connue','Dépenses approuvées'],financeRows)+
  reportSection('Performances par boutique','Ventes et dépenses de la période sélectionnée.',['Boutique','Transactions','Articles vendus','Ventes FC','Ventes USD','Dépenses FC','Dépenses USD'],branchRows)+
  stockOverview(true)+
