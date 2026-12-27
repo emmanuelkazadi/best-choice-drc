@@ -331,3 +331,38 @@ test('achats : modification et annulation atomiques, historique et permissions',
  change({action:'cashier',name:'Caissier',email:'caissier@exemple.test',shopIds:[second]});const c=s.cashiers[0],user={id:c.id,email:c.email,isAdmin:false};
  for(const action of ['stockPurchaseEdit','stockPurchaseCancel'])assert.throws(()=>businessMutate(s,user,{...edit,action,shopId:second}),/administrateur/);
 });
+
+test('prix des modèles : diffusion explicite aux caisses de même référence et devise seulement',()=>{
+ const owner={id:'owner',email:'owner@example.test',isAdmin:true},s=initial(owner.id),main=s.shops[0].id;
+ const change=b=>businessMutate(s,owner,{shopId:main,...b});
+ const second=change({action:'shop',name:'Kipushi',code:'KP'}).shopId;
+ const third=change({action:'shop',name:'Malambwe',code:'ML'}).shopId;
+ change({...product,sku:'REF-1'});change({...product,shopId:second,sku:'ref-1',cost:3000});change({...product,shopId:third,sku:'REF-1',currency:'USD',price:500});
+ change({action:'productModel',name:'Écouteurs test',model:'Test',sku:'REF-1',category:'Accessoires',currency:'CDF',price:5000,cost:2000});
+ const m=s.productModels[0],p=s.shops[0].products[0],q=s.shops[1].products[0],r=s.shops[2].products[0];
+ change({action:'cashier',name:'Caissière',email:'vendeur@example.test',shopIds:[main,second]});const c=s.cashiers[0],user={id:c.id,email:c.email,isAdmin:false};
+ change({action:'productModel',...m,price:6500,applyCatalog:true});
+ assert.equal(p.price,6500);assert.equal(q.price,6500);assert.equal(r.price,500);assert.equal(q.cost,3000);assert.equal(p.stock,10);
+ assert.equal(businessView(s,user,main).products[0].price,6500);assert.equal(businessView(s,user,second).products[0].price,6500);assert.equal(businessView(s,user,second).products[0].cost,null);
+ assert.throws(()=>change({action:'productModel',...m,sku:'OTHER',price:9000,applyCatalog:true}),/Conservez la référence/);
+});
+
+test('caisse : synchro en arrière-plan non bloquante et contrôle prioritaire avant paiement',async()=>{
+ const {runInNewContext}=await import('node:vm');
+ const source=readFileSync(new URL('../docs/app.js',import.meta.url),'utf8');
+ const part=source.slice(source.indexOf('let posSyncPending='),source.indexOf('// All refresh buttons'));
+ const original={shopId:'shop',role:'cashier',currentCashier:{id:'cashier'},products:[{id:'p',active:true,track:true,stock:5,price:5000,currency:'CDF'}],categories:[],shopActive:true};
+ const requests=[],notices=[],labels=[],updates=[];
+ const ctx={state:original,page:'pos',busy:false,cart:{p:2},received:'10000',note:'',cashier:'cashier',freshStore:()=>new Promise(resolve=>requests.push(resolve)),
+  $:s=>s==='#pos-sync-status'?{set textContent(x){labels.push(x)}}:null,time:()=> '12:00',toast:x=>notices.push(x),updateCart:()=>updates.push(1),refreshError:e=>e.message,console,Date};
+ const run=code=>runInNewContext(code,ctx);
+ run(part);
+ const background=run('syncPOS()');
+ assert.equal(ctx.busy,false);
+ const priority=run('syncPOS({required:true})');assert.equal(ctx.busy,true);
+ const newer={...original,products:[{...original.products[0],price:6500}]};
+ requests[0]({ok:true,json:async()=>original});assert.equal((await background).ok,false);
+ requests[1]({ok:true,json:async()=>newer});const result=await priority;
+ assert.equal(result.changed,true);assert.equal(ctx.busy,false);assert.equal(ctx.state.products[0].price,6500);assert.equal(ctx.received,'');assert.equal(ctx.cart.p,2);assert.equal(updates.length,1);
+ assert.match(notices[0],/prix ou le stock/);assert.match(labels.at(-1),/synchronisés/);
+});
