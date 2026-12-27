@@ -44,13 +44,60 @@ function unpack(raw    )       {
   return state;
 }
 
-function access(s      ,u     ){
-  if(u.isAdmin)return {role:"admin"         ,cashier:null,shops:s.shops};
+// Only the configured primary administrator may assign roles or manage credentials.
+const permissions={
+  sales:"Consulter les ventes",pos:"Encaisser",stock:"Gérer le stock et archiver les articles",
+  prices:"Modifier les prix de vente",cost:"Voir les coûts et bénéfices",
+  purchases:"Enregistrer et corriger les achats",transfer:"Transférer le stock",
+  reports:"Consulter les rapports",expenseApproval:"Approuver les dépenses",
+  voidApproval:"Approuver les annulations"
+};
+const roles={
+  cashier:{label:"Caissier(ère)",permissions:[]},
+  manager:{label:"Administrateur de boutique",permissions:Object.keys(permissions)},
+  inventory:{label:"Gestionnaire de stock",permissions:["stock","cost","purchases","transfer"]},
+  finance:{label:"Responsable financier",permissions:["sales","cost","reports","expenseApproval"]},
+  supervisor:{label:"Superviseur",permissions:["sales","reports","expenseApproval","voidApproval"]}
+};
+const accountRole=c=>Object.hasOwn(roles,c?.accountRole)?c.accountRole:"cashier";
+const accountPermissions=c=>{
+  if(accountRole(c)==="cashier")return [];
+  return Array.isArray(c.permissions)?c.permissions.filter(p=>Object.hasOwn(permissions,p)):[];
+};
+const can=(a,p)=>a.owner===true||a.permissions.includes(p);
+function access(s,u){
+  if(u.isAdmin)return {role:"admin",owner:true,cashier:null,actor:null,shops:s.shops,permissions:Object.keys(permissions)};
   const c=s.cashiers.find(x=>x.id===u.id&&x.active&&x.email&&x.email.toLowerCase()===u.email);
-  if(!c)fail("Votre accès caissier(ère) n’est pas configuré. Contactez l’administrateur.");
+  if(!c)fail("Votre accès n’est pas configuré. Contactez le super administrateur.");
   const shops=s.shops.filter(x=>x.active&&c.shopIds.includes(x.id));
-  if(!shops.length)fail("Aucune boutique active ne vous est attribuée. Contactez l’administrateur.");
-  return {role:"cashier"         ,cashier:c,shops};
+  if(!shops.length)fail("Aucune boutique active ne vous est attribuée. Contactez le super administrateur.");
+  const role=accountRole(c),delegated=role!=="cashier";
+  return {role:delegated?"admin":"cashier",owner:false,actor:c,cashier:delegated?null:c,shops,permissions:accountPermissions(c)};
+}
+function guardDelegated(s,a,b){
+  if(a.owner||a.role==="cashier")return;
+  const inside=id=>a.shops.some(sh=>sh.id===id);
+  const need=(...rights)=>{if(!rights.every(p=>can(a,p)))fail("Permission insuffisante pour cette action.");};
+  const requireShop=id=>{if(!inside(id))fail("Votre accès à cette boutique n’est pas autorisé.");};
+  switch(b.action){
+    case "sale":need("pos");if(b.cashierId!==a.actor.id)fail("Utilisez votre propre compte pour encaisser.");break;
+    case "product":need("stock","prices","cost");if(!categories(s).some(c=>categoryKey(c)===categoryKey(b.category)))fail("La création de catégories est réservée au super administrateur.");if(typeof b.modelChoice==="string"&&b.modelChoice.startsWith("article:")&&!a.shops.some(sh=>sh.products.some(p=>p.id===b.modelChoice.slice(8))))fail("Référence hors de vos boutiques.");break;
+    case "productStatus":need("stock");break;
+    case "productReference":case "stockAdjustment":need("stock");requireShop(b.targetShopId);break;
+    case "productSalePrice":need("prices");requireShop(b.targetShopId);if(b.applyNetwork===true)fail("La diffusion générale est réservée au super administrateur.");break;
+    case "productPrices":need("prices","cost");if(b.applyNetwork===true)fail("La diffusion générale est réservée au super administrateur.");break;
+    case "stockPurchase":need("purchases","cost");requireShop(b.targetShopId);if(b.modelId)need("stock");break;
+    case "stockPurchaseEdit":case "stockPurchaseCancel":need("purchases","cost");requireShop(purchaseRows(s).find(p=>p.id===b.id)?.shopId);break;
+    case "stockTransfer":need("transfer");requireShop(b.fromShopId);if(!Array.isArray(b.allocations))fail("Destinations invalides.");for(const x of b.allocations)requireShop(x?.shopId);break;
+    case "requestReview":{
+      requireShop(b.requestShopId);
+      const r=requestRows(s.shops.find(sh=>sh.id===b.requestShopId)).find(x=>x.id===b.id);
+      if(!r||!["void","expense"].includes(r.kind))fail("Demande introuvable.");
+      need(r.kind==="void"?"voidApproval":"expenseApproval");break;
+    }
+    case "void":need("voidApproval");break;
+    default:fail("Action réservée au super administrateur.");
+  }
 }
 function chooseShop(s      ,u     ,shopId        ){
   const a=access(s,u);
@@ -234,17 +281,42 @@ function archiveHistory(s,u,b){
  for(const sh of s.shops){sh.sales=[];sh.requests=[];}
  s.purchases=[];s.transfers=[];s.stockMovements=[];s.historyStartedAt=at;
 }
+function delegatedView(s,a,sh){
+  const ids=new Set(a.shops.map(x=>x.id));
+  const has=p=>can(a,p),financial=has("cost");
+  const salesAllowed=has("sales")||has("reports")||has("voidApproval");
+  const stockAllowed=has("stock")||has("prices")||has("purchases")||has("transfer")||has("pos");
+  const purchasesAllowed=has("purchases")&&financial;
+  const cleanProduct=p=>({...p,cost:financial?p.cost:null});
+  const cleanSale=v=>({...v,items:v.items.map(i=>({...i,cost:financial?i.cost:null}))});
+  const scope={...s,shops:a.shops,transfers:transferRows(s).filter(t=>ids.has(t.fromShopId)&&ids.has(t.toShopId)),stockMovements:manualStockRows(s).filter(m=>ids.has(m.shopId))};
+  const staff=s.cashiers.filter(c=>(c.shopIds||[]).some(id=>ids.has(id))).map(c=>({id:c.id,name:c.name,active:c.active,shopIds:c.shopIds.filter(id=>ids.has(id))}));
+  const allSales=a.shops.flatMap(shop=>shop.sales.map(v=>cleanSale({...v,shopId:shop.id,shopName:v.shopName||shop.name,shopCode:v.shopCode||shop.code})));
+  const ownSales=sh.sales.filter(v=>v.cashierId===a.actor.id).map(cleanSale);
+  const requests=a.shops.flatMap(shop=>requestRows(shop).filter(r=>(r.kind==="void"&&has("voidApproval"))||(r.kind==="expense"&&has("expenseApproval"))).map(r=>({...r,shopId:shop.id,shopName:shop.name}))).sort((x,y)=>y.createdAt.localeCompare(x.createdAt));
+  return {role:"admin",accountRole:accountRole(a.actor),isOwner:false,permissions:a.permissions,currentCashier:null,
+    currentAccount:{id:a.actor.id,name:a.actor.name},companyName:s.name,shopId:sh.id,shopName:sh.name,shopCode:sh.code,shopLocation:sh.location,shopActive:sh.active,
+    shops:a.shops.map(x=>({id:x.id,name:x.name,code:x.code,location:x.location,active:x.active,...(salesAllowed?summary(s,x):{})})),
+    team:[],cashiers:staff.filter(c=>c.shopIds.includes(sh.id)),categories:categories(scope),products:stockAllowed?sh.products.map(cleanProduct):[],
+    sales:salesAllowed?sh.sales.map(cleanSale):has("pos")?ownSales:[],reportSales:salesAllowed?allSales:[],
+    requests,historyArchives:[],historyStartedAt:s.historyStartedAt||null,
+    stockNetwork:stockAllowed?stockNetwork(scope):[],productRegister:stockAllowed?productRegister(scope).map(cleanProduct):[],
+    productModels:stockAllowed?(s.productModels||[]).map(cleanProduct):[],purchases:purchasesAllowed?purchaseRows(s).filter(p=>ids.has(p.shopId)):[],
+    transfers:has("transfer")?transferRows(scope):[],stockJournal:has("stock")?stockJournal(scope):[]};
+}
 function view(s      ,u     ,shopId         ){
   const a=access(s,u),sh=chooseShop(s,u,shopId),isAdmin=a.role==="admin";
+  if(isAdmin&&!a.owner)return delegatedView(s,a,sh);
   const shops=a.shops.map(x=>({id:x.id,name:x.name,code:x.code,location:x.location,active:x.active,...(isAdmin?summary(s,x):{})}));
   const team=isAdmin?s.cashiers:a.cashier?[a.cashier]:[];
-  return {role:a.role,currentCashier:a.cashier,companyName:s.name,shopId:sh.id,shopName:sh.name,shopCode:sh.code,shopLocation:sh.location,shopActive:sh.active,shops,team,...(isAdmin?{historyArchives:historyArchives(s),historyCounts:historyCounts(s),historyStartedAt:s.historyStartedAt||null,stockNetwork:stockNetwork(s),transfers:transferRows(s),purchases:purchaseRows(s),productRegister:productRegister(s),productModels:Array.isArray(s.productModels)?s.productModels:[],stockJournal:stockJournal(s),reportSales:s.shops.flatMap(shop=>shop.sales.map(v=>({...v,shopId:shop.id,shopName:v.shopName||shop.name,shopCode:v.shopCode||shop.code})))}:{}),requests:requestView(s,a,sh),categories:categories(s),products:isAdmin?sh.products:sh.products.filter(x=>x.active).map(x=>({...x,cost:null})),cashiers:isAdmin?s.cashiers.filter(c=>c.shopIds.includes(sh.id)):team,sales:isAdmin?sh.sales:sh.sales.filter(x=>x.cashierId===a.cashier?.id).map(x=>({...x,items:x.items.map(i=>({...i,cost:null}))}))};
+  return {role:a.role,accountRole:a.owner?"owner":"cashier",isOwner:a.owner,...(a.owner?{roleCatalog:roles,permissionCatalog:permissions,accessAudit:s.accessAudit||[]}:{}),currentCashier:a.cashier,companyName:s.name,shopId:sh.id,shopName:sh.name,shopCode:sh.code,shopLocation:sh.location,shopActive:sh.active,shops,team,...(isAdmin?{historyArchives:historyArchives(s),historyCounts:historyCounts(s),historyStartedAt:s.historyStartedAt||null,stockNetwork:stockNetwork(s),transfers:transferRows(s),purchases:purchaseRows(s),productRegister:productRegister(s),productModels:Array.isArray(s.productModels)?s.productModels:[],stockJournal:stockJournal(s),reportSales:s.shops.flatMap(shop=>shop.sales.map(v=>({...v,shopId:shop.id,shopName:v.shopName||shop.name,shopCode:v.shopCode||shop.code})))}:{}),requests:requestView(s,a,sh),categories:categories(s),products:isAdmin?sh.products:sh.products.filter(x=>x.active).map(x=>({...x,cost:null})),cashiers:isAdmin?s.cashiers.filter(c=>c.shopIds.includes(sh.id)):team,sales:isAdmin?sh.sales:sh.sales.filter(x=>x.cashierId===a.cashier?.id).map(x=>({...x,items:x.items.map(i=>({...i,cost:null}))}))};
 }
 
-function mutate(s      ,u     ,b                       ){
+function mutateInner(s      ,u     ,b                       ){
   const a=access(s,u),action=b.action;
   if(!["sale","requestCreate"].includes(action)&&a.role!=="admin")fail("Action réservée à l’administrateur.");
   const sh=chooseShop(s,u,b.shopId);
+  guardDelegated(s,a,b);
   if(action==="historyArchive"){
     archiveHistory(s,u,b);
   }else if(action==="requestCreate"){
@@ -301,7 +373,12 @@ function mutate(s      ,u     ,b                       ){
     if(email===u.email)fail("Utilisez une autre adresse que celle de l’administrateur.");
     const shopIds=Array.isArray(b.shopIds)?[...new Set(b.shopIds.map(id=>str(id,100)))]:old?.shopIds||[sh.id];
     if(!shopIds.length||shopIds.some(id=>!s.shops.some(x=>x.id===id)))fail("Attribuez au moins une boutique valide.");
-    const c        ={id:old?.id||crypto.randomUUID(),name,email,active:old?.active??true,shopIds};
+    const role=b.accountRole===undefined?accountRole(old):b.accountRole;
+    if(!Object.hasOwn(roles,role))fail("Rôle invalide.");
+    const rights=b.permissions===undefined?(old&&role===accountRole(old)?accountPermissions(old):roles[role].permissions):b.permissions;
+    if(!Array.isArray(rights)||rights.some(p=>!Object.hasOwn(permissions,p)))fail("Permissions invalides.");
+    if(role!=="cashier"&&!email)fail("Un administrateur doit avoir une adresse de connexion.");
+    const c={id:old?.id||crypto.randomUUID(),name,email,active:old?.active??true,shopIds,accountRole:role,permissions:role==="cashier"?[]:[...new Set(rights)]};
     if(old)Object.assign(old,c);else s.cashiers.push(c);
   }else if(action==="cashierStatus"){
     const c=s.cashiers.find(x=>x.id===b.id);if(!c)fail("Compte de caisse introuvable.");c.active=b.active===true;
@@ -424,7 +501,7 @@ function mutate(s      ,u     ,b                       ){
     const p=sh.products.find(x=>x.id===b.id);if(!p)fail("Article introuvable dans cette boutique.");p.active=b.active===true;
   }else if(action==="sale"){
     if(!sh.active)fail("Cette boutique est archivée.");
-    const c=a.role==="cashier"?a.cashier:s.cashiers.find(x=>x.id===b.cashierId&&x.active&&x.shopIds.includes(sh.id));
+    const c=a.actor?a.actor:s.cashiers.find(x=>x.id===b.cashierId&&x.active&&x.shopIds.includes(sh.id));
     const cashierId=c?.id||(a.role==="admin"&&b.cashierId==="admin"?"admin":null);
     if(!cashierId)fail("Sélectionnez un compte de caisse actif affecté à cette boutique.");
     if(!Array.isArray(b.items)||!b.items.length||b.items.length>100)fail("Panier vide ou trop volumineux.");
@@ -452,4 +529,14 @@ function mutate(s      ,u     ,b                       ){
   return {shopId:sh.id};
 }
 
+function mutate(s,u,b){
+  const a=access(s,u),result=mutateInner(s,u,b);
+  if((a.role==="admin"&&!a.owner)||(a.owner&&["cashier","cashierStatus"].includes(b.action))){
+    if(!Array.isArray(s.accessAudit))s.accessAudit=[];
+    s.accessAudit.unshift({id:crypto.randomUUID(),date:new Date().toISOString(),userId:u.id,userName:a.actor?.name||"Super administrateur",action:b.action,shopId:b.targetShopId||b.requestShopId||b.fromShopId||result.shopId||null,targetId:typeof b.id==="string"?b.id:null});
+    s.accessAudit=s.accessAudit.slice(0,1000);
+  }
+  return result;
+}
 export {initial,unpack,access,chooseShop,view,mutate};
+
