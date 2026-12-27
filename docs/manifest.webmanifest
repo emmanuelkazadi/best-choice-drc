@@ -12,9 +12,9 @@
   "background_color": "#f4f7fb",
   "icons": [
     {
-      "src": "./favicon.svg",
+      "src": "./favicon.svg?v=20261227-icon",
       "type": "image/svg+xml",
-      "sizes": "192x192 512x512 any",
+      "sizes": "any",
       "purpose": "any"
     }
   ]
