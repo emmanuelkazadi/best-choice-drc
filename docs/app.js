@@ -268,9 +268,36 @@ function modelChoices(){
 function filteredModels(){
  const q=modelQuery.trim().toLowerCase();return modelChoices().filter(m=>[m.sku,m.name,m.model,m.brand,m.category].some(x=>String(x||'').toLowerCase().includes(q)));
 }
+function usedModelProduct(m){
+ if(!m?.sku)return null;
+ return (state.productRegister||[]).find(p=>p.shopId===state.shopId&&p.active&&p.shopActive&&p.sku&&categoryKey(p.sku)===categoryKey(m.sku));
+}
 function modelTable(){
- const rows=filteredModels().map(m=>['<strong>'+esc(m.sku)+'</strong>',esc(m.model||m.name),esc(m.name),esc(m.brand||'—'),esc(m.category),m.cost==null?'—':fmt(m.cost,m.currency),fmt(m.price,m.currency),m.source==='saved'?'<span class="status good">Enregistré</span>':esc('Article existant · '+m.shopName),'<div class="table-actions">'+(m.source==='saved'?actionBtn('Modifier','model-edit','pencil','secondary small','data-id="'+esc(m.key)+'"'):savedModels().some(x=>categoryKey(x.sku)===categoryKey(m.sku))?'':actionBtn('Enregistrer modèle','model-copy','plus','secondary small','data-id="'+esc(m.key)+'"'))+actionBtn('Utiliser','model-use','plus','secondary small','data-id="'+esc(m.key)+'"')+'</div>']);
- return reportSection('Liste des modèles et références','Les références déjà présentes dans vos articles apparaissent également ici.',['Référence','Modèle','Désignation','Marque','Catégorie','Prix d’achat','Prix de vente','Origine','Actions'],rows,'Aucun modèle ou référence correspondant');
+ const rows=filteredModels().filter(m=>m.source==='saved'||!savedModels().some(x=>categoryKey(x.sku)===categoryKey(m.sku))).map(m=>{
+  const used=usedModelProduct(m),key='data-id="'+esc(m.key)+'"';
+  return ['<strong>'+esc(m.sku)+'</strong>',esc(m.model||m.name),esc(m.name),esc(m.brand||'—'),esc(m.category),m.cost==null?'—':fmt(m.cost,m.currency),fmt(m.price,m.currency),m.source==='saved'?'<span class="status good">Enregistré</span>':esc('Article existant · '+m.shopName),'<div class="table-actions">'+(m.source==='saved'?actionBtn('Modifier','model-edit','pencil','secondary small',key):actionBtn('Enregistrer modèle','model-copy','plus','secondary small',key))+(used?actionBtn('Modifier le prix de vente','used-product-price','pencil','secondary small','data-id="'+esc(used.id)+'"'):actionBtn('Utiliser','model-use','plus','secondary small',key))+'</div>'];
+ });
+ return reportSection('Liste des modèles et références','Tarifs de référence pour les nouveaux articles.',['Référence','Modèle','Désignation','Marque','Catégorie','Prix d’achat','Prix de vente','Origine','Actions'],rows,'Aucun modèle ou référence correspondant')+usedProductPricesTable();
+}
+let usedProductShop='all';
+function usedProductPricesTable(){
+ const q=modelQuery.trim().toLowerCase();
+ const products=(state.productRegister||[]).filter(p=>p.active&&p.shopActive&&(usedProductShop==='all'||p.shopId===usedProductShop)&&[p.sku,p.name,p.model,p.brand,p.category,p.shopName].some(x=>String(x||'').toLowerCase().includes(q)));
+ const rows=products.map(p=>['<strong>'+esc(p.sku||'Sans référence')+'</strong>',esc(p.name)+'<small>'+esc([p.brand,p.model].filter(Boolean).join(' · '))+'</small>',esc(p.shopName),p.track?p.stock:'Non suivi','<strong>'+fmt(p.price,p.currency)+'</strong>',actionBtn('Modifier le prix de vente','used-product-price','pencil','secondary small','data-id="'+esc(p.id)+'"')]);
+ return '<section class="panel report-filters"><div class="filters"><label>Boutique des produits utilisés'+select('used-product-shop',[['all','Toutes les boutiques'],...state.shops.filter(sh=>sh.active).map(sh=>[sh.id,sh.name])],usedProductShop)+'</label></div></section>'+
+ reportSection('Produits déjà utilisés en boutique','Modifiez directement les tarifs réellement appliqués en caisse, même si le produit a déjà été vendu ou acheté.',['Référence','Article','Boutique','Stock','Prix de vente','Actions'],rows,'Aucun produit utilisé correspondant');
+}
+function usedProductPriceForm(p){
+ if(!p||!p.active||!p.shopActive)return toast('Article ou boutique indisponible.',true);
+ const usd=p.currency==='USD',factor=usd?100:1,step=usd?'0.01':'1';
+ modal('Modifier le prix de vente',esc(p.name)+' · '+esc(p.shopName),
+ '<form id="used-price-form" novalidate data-id="'+esc(p.id)+'" data-shop="'+esc(p.shopId)+'" data-currency="'+esc(p.currency)+'" data-price="'+p.price+'"><div class="modal-body form-grid">'+
+ '<div class="info-box full"><div><strong>Prix de vente actuel : '+fmt(p.price,p.currency)+'</strong><p>Référence : '+esc(p.sku||'Sans référence')+' · Stock : '+(p.track?p.stock:'Non suivi')+'</p></div></div>'+
+ '<label class="field full">Nouveau prix de vente ('+(usd?'USD':'FC')+')<input type="number" name="price" min="'+step+'" step="'+step+'" required value="'+p.price/factor+'"></label>'+
+ '<label class="check-field field full"><input type="checkbox" name="applyNetwork"> Appliquer également aux articles de même référence ou liés par transfert dans les autres boutiques actives (même devise).</label>'+
+ '<div class="info-box full"><div><strong>Application automatique en caisse</strong><p>Les quantités, les prix d’achat et les ventes déjà enregistrées ne changent pas.</p></div></div>'+
+ '<p id="used-price-error" role="alert" class="full" style="color:#a83e4d;font-weight:600" hidden></p></div>'+
+ '<div class="modal-footer"><button type="button" class="btn secondary" data-action="modal-close">Annuler</button><button type="submit" class="btn primary">Enregistrer le prix de vente</button></div></form>');
 }
 function models(){
  return heading('Modèles & références','Référentiel des produits et tarifs de référence pour toutes les boutiques.',actionBtn('Nouveau modèle','model-new','plus')+actionBtn('Actualiser','refresh','refresh-cw','secondary'))+
@@ -672,8 +699,9 @@ document.addEventListener('click',async e=>{const btn=e.target.closest('[data-ac
   return act==='purchase-history'?purchaseHistory(p):purchaseCorrectionForm(p,act==='purchase-cancel');
  }
  if(act==='model-new'&&admin())return modelForm();
+ if(act==='used-product-price'&&admin())return usedProductPriceForm((state.productRegister||[]).find(p=>p.id===id));
  if((act==='model-edit'||act==='model-copy')&&admin())return modelForm(modelChoices().find(m=>m.key===id));
- if(act==='model-use'&&admin()){if(!state.shopActive)return toast('Sélectionnez une boutique active.',true);return productForm(null,id);}
+ if(act==='model-use'&&admin()){if(!state.shopActive)return toast('Sélectionnez une boutique active.',true);const used=usedModelProduct(modelChoices().find(m=>m.key===id));return used?usedProductPriceForm(used):productForm(null,id);}
  if(act==='register-reference'&&admin())return referenceForm(registerData().find(p=>p.id===id));
  if(act==='register-adjust'&&admin())return stockAdjustmentForm(registerData().find(p=>p.id===id));
  if(act==='register-history'&&admin()){registerProduct=id;journalKind='all';journalFrom='';journalTo='';render();$('#journal-content')?.scrollIntoView({block:'start'});return;}
@@ -732,7 +760,7 @@ document.addEventListener('click',async e=>{const btn=e.target.closest('[data-ac
  if(act==='show-all-dates'){dateFrom='';dateTo='';render();return;}
 });
 document.addEventListener('input',e=>{const el=e.target;if(el.matches('#purchase-correction-form input[name=quantity],#purchase-correction-form input[name=unitCost]')){purchaseError();return purchaseCorrectionPreview();}if(el.matches('#purchase-form input[name=quantity],#purchase-form input[name=unitCost]'))return purchasePreview();if(el.id==='model-search'){modelQuery=el.value;$('#model-table').innerHTML=modelTable();return;}if(el.id==='register-search'){registerQuery=el.value;renderRegisterTables();return;}if(el.matches('#transfer-form input[name=allocation]'))return transferPreview();if(el.id==='network-search'){networkQuery=el.value;$('#network-rows').innerHTML=networkRows();return;}if(el.id==='product-search'){query=el.value;$('#pos-products').innerHTML=posProducts();}else if(el.id==='stock-search'){stockQuery=el.value;$('#stock-rows').innerHTML=stockRows();}else if(el.id==='sales-search'){salesQuery=el.value;$('#sales-table').innerHTML=salesTable(filteredSales());}else if(el.id==='received'){received=el.value;const items=currentCart();const total=items.reduce((n,i)=>n+i.p.price*i.quantity,0),cur=items[0]?.p.currency||'CDF';$('#change').textContent=fmt(Math.max(0,(received===''?total:Math.round(Number(received)*(cur==='USD'?100:1)))-total),cur);}});
-document.addEventListener('change',e=>{const el=e.target;if(el.id==='purchase-status-filter'){purchaseStatus=el.value;return render();}if(el.id==='purchase-shop-filter'){purchaseShop=el.value;return render();}if(el.id==='purchase-destination'){const f=$('#purchase-form');f.elements.article.innerHTML=purchaseOptions(el.value);return syncPurchaseArticle();}if(el.id==='purchase-article')return syncPurchaseArticle();if(el.id==='product-model-select')return fillProductModel(el.value);if(el.id==='model-currency'){const f=$('#model-form'),step=el.value==='USD'?'0.01':'1';f.elements.cost.step=step;f.elements.price.step=step;f.elements.price.min=step;return;}if(el.id==='transfer-source')return transferForm(el.value,'',null,$('#transfer-form').elements.note.value);if(el.id==='transfer-product')return transferForm($('#transfer-source').value,el.value,destinationRows().map(r=>({...r,quantity:''})),$('#transfer-form').elements.note.value);if(el.matches('#transfer-form select[name=destination]'))return renderDestinations(destinationRows());if(el.id==='network-shop'){networkShop=el.value;return render();}if(el.id==='network-level'){networkLevel=el.value;return render();}if(el.id==='product-category'){
+document.addEventListener('change',e=>{const el=e.target;if(el.id==='used-product-shop'){usedProductShop=el.value;$('#model-table').innerHTML=modelTable();return;}if(el.id==='purchase-status-filter'){purchaseStatus=el.value;return render();}if(el.id==='purchase-shop-filter'){purchaseShop=el.value;return render();}if(el.id==='purchase-destination'){const f=$('#purchase-form');f.elements.article.innerHTML=purchaseOptions(el.value);return syncPurchaseArticle();}if(el.id==='purchase-article')return syncPurchaseArticle();if(el.id==='product-model-select')return fillProductModel(el.value);if(el.id==='model-currency'){const f=$('#model-form'),step=el.value==='USD'?'0.01':'1';f.elements.cost.step=step;f.elements.price.step=step;f.elements.price.min=step;return;}if(el.id==='transfer-source')return transferForm(el.value,'',null,$('#transfer-form').elements.note.value);if(el.id==='transfer-product')return transferForm($('#transfer-source').value,el.value,destinationRows().map(r=>({...r,quantity:''})),$('#transfer-form').elements.note.value);if(el.matches('#transfer-form select[name=destination]'))return renderDestinations(destinationRows());if(el.id==='network-shop'){networkShop=el.value;return render();}if(el.id==='network-level'){networkLevel=el.value;return render();}if(el.id==='product-category'){
  const box=$('#product-new-category'),input=box.querySelector('input'),isNew=el.value==='new';box.hidden=!isNew;input.disabled=!isNew;if(isNew)input.focus();return;
  }switch(el.id){case'shop-select':switchShop(el.value);return;case'register-shop':registerShop=el.value;registerProduct='';break;case'register-category':registerCategory=el.value;registerProduct='';break;case'register-reference-filter':registerReference=el.value;registerProduct='';break;case'journal-kind':journalKind=el.value;break;case'journal-from':journalFrom=el.value;break;case'journal-to':journalTo=el.value;break;case'cashier-select':cashier=el.value;return;case'chart-currency':chartCurrency=el.value;break;case'dashboard-shop':dashboardShop=el.value;break;case'dashboard-period':dashboardPeriod=el.value;break;case'stock-filter':stockFilter=el.value;break;case'stock-category':stockCategory=el.value;break;case'date-from':dateFrom=el.value;break;case'date-to':dateTo=el.value;break;case'sales-cashier':salesCashier=el.value;break;case'sales-status':salesStatus=el.value;break;case'report-shop':reportShop=el.value;break;case'report-from':reportFrom=el.value;break;case'report-to':reportTo=el.value;break;case'report-cashier':reportCashier=el.value;break;case'report-currency':reportCurrency=el.value;break;case'request-filter':requestFilter=el.value;break;default:return;}render();});
 document.addEventListener('submit',async e=>{const f=e.target;
@@ -785,6 +813,16 @@ document.addEventListener('submit',async e=>{const f=e.target;
   if(await send({action:'stockAdjustment',id:f.dataset.id,targetShopId:f.dataset.shop,originalStock:Number(f.dataset.stock),direction:d.direction,quantity:q,reason:d.reason,reference:d.reference},'Mouvement enregistré.')){closeModal();render();}return;
  }
 
+ if(f.id==='used-price-form'){
+  e.preventDefault();if(busy||!admin())return;
+  const error=message=>{const el=$('#used-price-error');if(el){el.textContent=message;el.hidden=!message;}};
+  const d=Object.fromEntries(new FormData(f).entries()),factor=f.dataset.currency==='USD'?100:1,price=Number(d.price)*factor;
+  if(!Number.isFinite(price)||price<=0||price>1000000000||Math.abs(price-Math.round(price))>0.00001){f.elements.price.focus();return error('Saisissez un prix de vente valide et supérieur à zéro.');}
+  error('');
+  const button=f.querySelector('button[type=submit]');button.disabled=true;
+  try{if(await send({action:'productSalePrice',id:f.dataset.id,targetShopId:f.dataset.shop,currency:f.dataset.currency,originalPrice:Number(f.dataset.price),price:Math.round(price),applyNetwork:d.applyNetwork==='on'},'Prix de vente enregistré. Les caisses sont actualisées automatiquement.',error)){closeModal();render();}}
+  finally{button.disabled=false;}return;
+ }
  if(f.id==='price-form'){
   e.preventDefault();if(busy||!admin())return;
   const d=Object.fromEntries(new FormData(f).entries()),factor=f.dataset.currency==='USD'?100:1,price=Number(d.price)*factor,cost=d.cost===''?null:Number(d.cost)*factor;
