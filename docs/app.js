@@ -277,14 +277,52 @@ function modelForm(m){
  '<label class="field">Prix de vente<input type="number" name="price" min="'+(currency==='USD'?'0.01':'1')+'" step="'+(currency==='USD'?'0.01':'1')+'" required value="'+v(m?.price)+'"></label></div>'+
  '<div class="modal-footer"><button type="button" class="btn secondary" data-action="modal-close">Annuler</button><button type="submit" class="btn primary">Enregistrer le modèle</button></div></form>');
 }
-let purchaseShop='all';
+let purchaseShop='all',purchaseStatus='all';
 function purchases(){
- const rows=(state.purchases||[]).filter(p=>purchaseShop==='all'||p.shopId===purchaseShop);
- const sum=c=>rows.filter(p=>p.currency===c).reduce((n,p)=>n+p.total,0);
+ const all=(state.purchases||[]).filter(p=>purchaseShop==='all'||p.shopId===purchaseShop);
+ const active=all.filter(p=>p.status!=='cancelled'),rows=all.filter(p=>purchaseStatus==='all'||(purchaseStatus==='cancelled'?p.status==='cancelled':p.status!=='cancelled'));
+ const sum=c=>active.filter(p=>p.currency===c).reduce((n,p)=>n+p.total,0);
  return heading('Achats de stock','Réceptions de marchandises et historique des approvisionnements.',actionBtn('Nouvel achat','purchase-new','plus')+actionBtn('Actualiser','refresh','refresh-cw','secondary'))+
- '<section class="panel report-filters"><div class="filters"><label>Boutique'+select('purchase-shop-filter',[['all','Toutes les boutiques'],...state.shops.map(sh=>[sh.id,sh.name])],purchaseShop)+'</label></div></section>'+
- '<div class="metrics three">'+metric('Achats en FC',fmt(sum('CDF'),'CDF'),'Montant des achats','banknote','blue')+metric('Achats en USD',fmt(sum('USD'),'USD'),'Montant des achats','banknote','mint')+metric('Unités achetées',rows.reduce((n,p)=>n+p.quantity,0),rows.length+' réception(s)','package','purple')+'</div>'+
- reportSection('Historique des achats','Chaque achat enregistré augmente le stock de sa boutique.',['Date','Boutique','Article / Référence','Fournisseur / Facture','Quantité','Prix d’achat unitaire','Total'],rows.map(p=>[esc(dateShort(p.date))+' '+esc(time(p.date)),esc(p.shopName),'<strong>'+esc(p.productName)+'</strong><small>'+esc(p.sku||'—')+'</small>',esc(p.supplier||'—')+'<small>'+esc(p.invoice||'')+'</small>',p.quantity,fmt(p.unitCost,p.currency),'<strong>'+fmt(p.total,p.currency)+'</strong>']),'Aucun achat de stock enregistré');
+ '<section class="panel report-filters"><div class="filters"><label>Boutique'+select('purchase-shop-filter',[['all','Toutes les boutiques'],...state.shops.map(sh=>[sh.id,sh.name])],purchaseShop)+'</label><label>Statut'+select('purchase-status-filter',[['all','Tous les achats'],['active','Valides'],['cancelled','Annulés']],purchaseStatus)+'</label></div></section>'+
+ '<div class="metrics three">'+metric('Achats en FC',fmt(sum('CDF'),'CDF'),'Achats valides','banknote','blue')+metric('Achats en USD',fmt(sum('USD'),'USD'),'Achats valides','banknote','mint')+metric('Unités achetées',active.reduce((n,p)=>n+p.quantity,0),active.length+' réception(s) valide(s)','package','purple')+'</div>'+
+ reportSection('Historique des achats','Les achats annulés restent dans l’historique, mais sont exclus des totaux.',['Date','Boutique','Article / Référence','Fournisseur / Facture','Quantité','Prix d’achat unitaire','Total','Statut','Actions'],rows.map(p=>{
+ const cancelled=p.status==='cancelled',key='data-id="'+esc(p.id)+'"';
+ return [esc(dateShort(p.date))+' '+esc(time(p.date)),esc(p.shopName),'<strong>'+esc(p.productName)+'</strong><small>'+esc(p.sku||'—')+'</small>',esc(p.supplier||'—')+'<small>'+esc(p.invoice||'')+'</small>',p.quantity,fmt(p.unitCost,p.currency),'<strong>'+fmt(p.total,p.currency)+'</strong>','<span class="status '+(cancelled?'warn':'good')+'">'+(cancelled?'Annulé':p.revision?'Modifié':'Enregistré')+'</span>'+(cancelled?'<small>'+esc(p.cancelReason||'')+'</small>':''),'<div class="row-actions">'+(!cancelled?actionBtn('Modifier','purchase-edit','pencil','secondary small',key)+actionBtn('Annuler','purchase-cancel','x','secondary small',key):'')+((p.history||[]).length?actionBtn('Historique','purchase-history','clock','secondary small',key):'')+'</div>'];
+ }),'Aucun achat de stock correspondant');
+}
+function purchaseCorrectionForm(p,cancel){
+ if(!p||p.status==='cancelled')return toast('Cet achat est déjà annulé ou introuvable.',true);
+ const article=(state.productRegister||[]).find(x=>x.id===p.productId&&x.shopId===p.shopId),stock=article?.stock,usd=p.currency==='USD',factor=usd?100:1;
+ const unitLabel=usd?'USD':'FC',step=usd?'0.01':'1';
+ modal(cancel?'Annuler l’achat de stock':'Modifier l’achat de stock',esc(p.shopName)+' · '+esc(p.productName),
+ '<form id="purchase-correction-form" novalidate data-id="'+esc(p.id)+'" data-revision="'+(p.revision||0)+'" data-cancel="'+(cancel?'yes':'no')+'"><div class="modal-body form-grid">'+
+ '<div class="info-box full"><div><strong>Quantité achetée : '+p.quantity+' · Total : '+fmt(p.total,p.currency)+'</strong><p>Stock actuel : '+(stock??'—')+' unité(s)</p></div></div>'+
+ (cancel?'<div class="info-box full"><div><strong>'+p.quantity+' unité(s) seront retirées du stock.</strong><p>L’achat restera dans l’historique et sera exclu des totaux. Les prix de la fiche article restent inchangés.</p></div></div>':
+ '<label class="field">Quantité reçue<input name="quantity" type="number" min="1" max="1000000" step="1" required value="'+p.quantity+'"></label>'+
+ '<label class="field">Prix d’achat unitaire ('+unitLabel+')<input name="unitCost" type="number" min="'+step+'" step="'+step+'" required value="'+p.unitCost/factor+'"></label>'+
+ '<label class="field full">Fournisseur (facultatif)<input name="supplier" maxlength="120" value="'+esc(p.supplier||'')+'"></label>'+
+ '<label class="field full">N° facture (facultatif)<input name="invoice" maxlength="100" value="'+esc(p.invoice||'')+'"></label>'+
+ '<label class="field full">Note (facultatif)<input name="note" maxlength="300" value="'+esc(p.note||'')+'"></label>'+
+ '<label class="field full"><span><input type="checkbox" name="updateCost" '+(article?.currency!==p.currency?'disabled':'')+'> Mettre à jour aussi le prix d’achat de la fiche article</span></label>'+
+ '<div class="info-box full"><div><strong id="purchase-correction-total"></strong><p id="purchase-correction-stock"></p></div></div>')+
+ '<label class="field full">Motif '+(cancel?'de l’annulation':'de la modification')+' (obligatoire)<textarea name="reason" maxlength="300" required></textarea></label>'+
+ '<p class="full" id="purchase-error" role="alert" hidden style="color:#a83e4d;font-weight:600"></p></div>'+
+ '<div class="modal-footer"><button type="button" class="btn secondary" data-action="modal-close">Retour</button><button type="submit" class="btn primary">'+(cancel?'Confirmer l’annulation':'Enregistrer les modifications')+'</button></div></form>');
+ if(!cancel)purchaseCorrectionPreview();
+}
+function purchaseCorrectionPreview(){
+ const f=$('#purchase-correction-form');if(!f||f.dataset.cancel==='yes')return;
+ const p=(state.purchases||[]).find(x=>x.id===f.dataset.id);if(!p)return;
+ const q=Number(f.elements.quantity.value),cost=Number(f.elements.unitCost.value)*(p.currency==='USD'?100:1);
+ const product=(state.productRegister||[]).find(x=>x.id===p.productId&&x.shopId===p.shopId);
+ $('#purchase-correction-total').textContent='Nouveau total : '+(q>0&&cost>0?fmt(q*Math.round(cost),p.currency):'—');
+ const next=product&&Number.isInteger(q)&&q>0?product.stock+q-p.quantity:null;
+ $('#purchase-correction-stock').textContent='Stock après correction : '+(next===null?'—':next+' unité(s)')+(next!==null&&next<0?' · Stock insuffisant.':'');
+}
+function purchaseHistory(p){
+ if(!p)return;
+ modal('Historique des corrections',esc(p.productName)+' · '+esc(p.shopName),
+ '<div class="modal-body">'+(p.history||[]).map(h=>'<div class="info-box"><div><strong>'+esc(h.action==='cancel'?'Annulation':'Modification')+' · '+esc(dateShort(h.date))+' '+esc(time(h.date))+'</strong><p>'+esc(h.reason)+'</p><p>Avant : '+h.previous.quantity+' unité(s) · '+fmt(h.previous.total,p.currency)+' · Stock : '+h.stockBefore+' → '+h.stockAfter+'</p></div></div>').join('')+'</div><div class="modal-footer"><button class="btn secondary" data-action="modal-close">Fermer</button></div>');
 }
 function purchaseChoices(shopId){
  const articles=(state.productRegister||[]).filter(p=>p.shopId===shopId);
@@ -360,7 +398,7 @@ function fillProductModel(key){
 let registerQuery='',registerShop='all',registerCategory='',registerReference='all',registerProduct='',journalKind='all',journalFrom='',journalTo='';
 const registerData=()=>state.productRegister||state.products.map(p=>({...p,shopId:state.shopId,shopName:state.shopName,shopActive:state.shopActive}));
 const journalData=()=>state.stockJournal||[];
-const journalLabels={initial:'Stock initial',adjustment:'Modification du stock',manualIn:'Entrée manuelle',manualOut:'Sortie manuelle',sale:'Vente',return:'Retour après annulation',legacyReturn:'Annulation ancienne',transferIn:'Transfert entrant',transferOut:'Transfert sortant'};
+const journalLabels={purchase:'Achat de stock',purchaseEdit:'Correction achat',purchaseCancel:'Annulation achat',initial:'Stock initial',adjustment:'Modification du stock',manualIn:'Entrée manuelle',manualOut:'Sortie manuelle',sale:'Vente',return:'Retour après annulation',legacyReturn:'Annulation ancienne',transferIn:'Transfert entrant',transferOut:'Transfert sortant'};
 function filteredRegister(){
  const q=registerQuery.trim().toLowerCase();
  return registerData().filter(p=>(registerShop==='all'||p.shopId===registerShop)&&(!registerCategory||categoryKey(p.category)===categoryKey(registerCategory))&&(registerReference==='all'||(registerReference==='with'?!!p.sku:!p.sku))&&[p.name,p.sku,p.brand,p.category,p.model].some(x=>String(x||'').toLowerCase().includes(q))).sort((a,b)=>String(a.sku||a.name).localeCompare(String(b.sku||b.name),'fr'));
@@ -613,6 +651,11 @@ document.addEventListener('click',async e=>{const btn=e.target.closest('[data-ac
  if(act==='navigate'){if(btn.dataset.page==='globalStock'){networkShop='';networkQuery='';networkLevel='all';}return go(btn.dataset.page);}
  if(act==='go-pos')return go('pos');
  if(act==='purchase-new'&&admin()){if(await verifyPurchaseSession())return purchaseForm();return;}
+ if((act==='purchase-edit'||act==='purchase-cancel'||act==='purchase-history')&&admin()){
+  if(!await verifyPurchaseSession())return;
+  const p=(state.purchases||[]).find(x=>x.id===id);
+  return act==='purchase-history'?purchaseHistory(p):purchaseCorrectionForm(p,act==='purchase-cancel');
+ }
  if(act==='model-new'&&admin())return modelForm();
  if((act==='model-edit'||act==='model-copy')&&admin())return modelForm(modelChoices().find(m=>m.key===id));
  if(act==='model-use'&&admin()){if(!state.shopActive)return toast('Sélectionnez une boutique active.',true);return productForm(null,id);}
@@ -673,11 +716,27 @@ document.addEventListener('click',async e=>{const btn=e.target.closest('[data-ac
  if(act==='report-reset'){reportFrom='';reportTo='';reportShop='all';reportCashier='all';reportCurrency='all';render();return;}
  if(act==='show-all-dates'){dateFrom='';dateTo='';render();return;}
 });
-document.addEventListener('input',e=>{const el=e.target;if(el.matches('#purchase-form input[name=quantity],#purchase-form input[name=unitCost]'))return purchasePreview();if(el.id==='model-search'){modelQuery=el.value;$('#model-table').innerHTML=modelTable();return;}if(el.id==='register-search'){registerQuery=el.value;renderRegisterTables();return;}if(el.matches('#transfer-form input[name=allocation]'))return transferPreview();if(el.id==='network-search'){networkQuery=el.value;$('#network-rows').innerHTML=networkRows();return;}if(el.id==='product-search'){query=el.value;$('#pos-products').innerHTML=posProducts();}else if(el.id==='stock-search'){stockQuery=el.value;$('#stock-rows').innerHTML=stockRows();}else if(el.id==='sales-search'){salesQuery=el.value;$('#sales-table').innerHTML=salesTable(filteredSales());}else if(el.id==='received'){received=el.value;const items=currentCart();const total=items.reduce((n,i)=>n+i.p.price*i.quantity,0),cur=items[0]?.p.currency||'CDF';$('#change').textContent=fmt(Math.max(0,(received===''?total:Math.round(Number(received)*(cur==='USD'?100:1)))-total),cur);}});
-document.addEventListener('change',e=>{const el=e.target;if(el.id==='purchase-shop-filter'){purchaseShop=el.value;return render();}if(el.id==='purchase-destination'){const f=$('#purchase-form');f.elements.article.innerHTML=purchaseOptions(el.value);return syncPurchaseArticle();}if(el.id==='purchase-article')return syncPurchaseArticle();if(el.id==='product-model-select')return fillProductModel(el.value);if(el.id==='model-currency'){const f=$('#model-form'),step=el.value==='USD'?'0.01':'1';f.elements.cost.step=step;f.elements.price.step=step;f.elements.price.min=step;return;}if(el.id==='transfer-source')return transferForm(el.value,'',null,$('#transfer-form').elements.note.value);if(el.id==='transfer-product')return transferForm($('#transfer-source').value,el.value,destinationRows().map(r=>({...r,quantity:''})),$('#transfer-form').elements.note.value);if(el.matches('#transfer-form select[name=destination]'))return renderDestinations(destinationRows());if(el.id==='network-shop'){networkShop=el.value;return render();}if(el.id==='network-level'){networkLevel=el.value;return render();}if(el.id==='product-category'){
+document.addEventListener('input',e=>{const el=e.target;if(el.matches('#purchase-correction-form input[name=quantity],#purchase-correction-form input[name=unitCost]')){purchaseError();return purchaseCorrectionPreview();}if(el.matches('#purchase-form input[name=quantity],#purchase-form input[name=unitCost]'))return purchasePreview();if(el.id==='model-search'){modelQuery=el.value;$('#model-table').innerHTML=modelTable();return;}if(el.id==='register-search'){registerQuery=el.value;renderRegisterTables();return;}if(el.matches('#transfer-form input[name=allocation]'))return transferPreview();if(el.id==='network-search'){networkQuery=el.value;$('#network-rows').innerHTML=networkRows();return;}if(el.id==='product-search'){query=el.value;$('#pos-products').innerHTML=posProducts();}else if(el.id==='stock-search'){stockQuery=el.value;$('#stock-rows').innerHTML=stockRows();}else if(el.id==='sales-search'){salesQuery=el.value;$('#sales-table').innerHTML=salesTable(filteredSales());}else if(el.id==='received'){received=el.value;const items=currentCart();const total=items.reduce((n,i)=>n+i.p.price*i.quantity,0),cur=items[0]?.p.currency||'CDF';$('#change').textContent=fmt(Math.max(0,(received===''?total:Math.round(Number(received)*(cur==='USD'?100:1)))-total),cur);}});
+document.addEventListener('change',e=>{const el=e.target;if(el.id==='purchase-status-filter'){purchaseStatus=el.value;return render();}if(el.id==='purchase-shop-filter'){purchaseShop=el.value;return render();}if(el.id==='purchase-destination'){const f=$('#purchase-form');f.elements.article.innerHTML=purchaseOptions(el.value);return syncPurchaseArticle();}if(el.id==='purchase-article')return syncPurchaseArticle();if(el.id==='product-model-select')return fillProductModel(el.value);if(el.id==='model-currency'){const f=$('#model-form'),step=el.value==='USD'?'0.01':'1';f.elements.cost.step=step;f.elements.price.step=step;f.elements.price.min=step;return;}if(el.id==='transfer-source')return transferForm(el.value,'',null,$('#transfer-form').elements.note.value);if(el.id==='transfer-product')return transferForm($('#transfer-source').value,el.value,destinationRows().map(r=>({...r,quantity:''})),$('#transfer-form').elements.note.value);if(el.matches('#transfer-form select[name=destination]'))return renderDestinations(destinationRows());if(el.id==='network-shop'){networkShop=el.value;return render();}if(el.id==='network-level'){networkLevel=el.value;return render();}if(el.id==='product-category'){
  const box=$('#product-new-category'),input=box.querySelector('input'),isNew=el.value==='new';box.hidden=!isNew;input.disabled=!isNew;if(isNew)input.focus();return;
  }switch(el.id){case'shop-select':switchShop(el.value);return;case'register-shop':registerShop=el.value;registerProduct='';break;case'register-category':registerCategory=el.value;registerProduct='';break;case'register-reference-filter':registerReference=el.value;registerProduct='';break;case'journal-kind':journalKind=el.value;break;case'journal-from':journalFrom=el.value;break;case'journal-to':journalTo=el.value;break;case'cashier-select':cashier=el.value;return;case'chart-currency':chartCurrency=el.value;break;case'dashboard-shop':dashboardShop=el.value;break;case'dashboard-period':dashboardPeriod=el.value;break;case'stock-filter':stockFilter=el.value;break;case'stock-category':stockCategory=el.value;break;case'date-from':dateFrom=el.value;break;case'date-to':dateTo=el.value;break;case'sales-cashier':salesCashier=el.value;break;case'sales-status':salesStatus=el.value;break;case'report-shop':reportShop=el.value;break;case'report-from':reportFrom=el.value;break;case'report-to':reportTo=el.value;break;case'report-cashier':reportCashier=el.value;break;case'report-currency':reportCurrency=el.value;break;case'request-filter':requestFilter=el.value;break;default:return;}render();});
 document.addEventListener('submit',async e=>{const f=e.target;
+ if(f.id==='purchase-correction-form'){
+  e.preventDefault();if(busy)return purchaseError('Une opération est déjà en cours. Patientez.');
+  purchaseError();
+  const p=(state.purchases||[]).find(x=>x.id===f.dataset.id),d=Object.fromEntries(new FormData(f).entries()),cancel=f.dataset.cancel==='yes';
+  if(!p||p.status==='cancelled')return purchaseError('Achat introuvable ou déjà annulé.');
+  if(!d.reason.trim()){f.elements.reason.focus();return purchaseError('Indiquez le motif de la correction.');}
+  const quantity=Number(d.quantity),cost=Number(d.unitCost)*(p.currency==='USD'?100:1);
+  if(!cancel&&(!Number.isInteger(quantity)||quantity<1||quantity>1000000)){f.elements.quantity.focus();return purchaseError('Saisissez une quantité entière entre 1 et 1 000 000.');}
+  if(!cancel&&(!Number.isFinite(cost)||cost<=0||cost>1000000000||Math.abs(cost-Math.round(cost))>0.00001)){f.elements.unitCost.focus();return purchaseError('Saisissez un prix unitaire valide dans la devise de l’achat.');}
+  const button=f.querySelector('button[type=submit]'),label=button.textContent;button.disabled=true;button.textContent='Enregistrement…';
+  try{
+   if(!await verifyPurchaseSession()||!f.isConnected)return;
+   const body={action:cancel?'stockPurchaseCancel':'stockPurchaseEdit',id:p.id,originalRevision:Number(f.dataset.revision),reason:d.reason,...(!cancel?{quantity,unitCost:Math.round(cost),supplier:d.supplier,invoice:d.invoice,note:d.note,updateCost:d.updateCost==='on'}:{})};
+   if(await send(body,cancel?'Achat annulé et stock corrigé.':'Achat modifié et stock corrigé.',purchaseError)){closeModal();purchaseStatus='all';go('purchases');}
+  }finally{button.disabled=false;button.textContent=label;}return;
+ }
  if(f.id==='purchase-form'){
   e.preventDefault();if(busy)return purchaseError('Une opération est déjà en cours. Patientez.');
   purchaseError();
