@@ -89,7 +89,7 @@ function transferStock(s,u,b){
   if(!Array.isArray(b.allocations)||!b.allocations.length||b.allocations.length>s.shops.length-1)fail("Sélectionnez au moins une destination.");
   const operationId=str(b.operationId,100);
   if(!operationId)fail("Identifiant de transfert manquant.");
-  if(transferRows(s).some(r=>r.operationId===operationId))fail("Ce transfert a déjà été enregistré. Actualisez l’historique.");
+  if(transferRows(s).some(r=>r.operationId===operationId)||historyArchives(s).some(a=>a.transfers.some(r=>r.operationId===operationId)))fail("Ce transfert a déjà été enregistré. Actualisez l’historique.");
   const group=p.stockGroupId||p.id,seen=new Set(),plan=[];
   let total=0;
   for(const a of b.allocations){
@@ -156,7 +156,7 @@ function receivePurchase(s,u,b,sh){
  if(!target)fail("Sélectionnez une boutique active pour la réception.");
  const operationId=str(b.operationId,100);
  if(!operationId)fail("Identifiant d’achat manquant.");
- const previous=purchaseRows(s).find(x=>x.operationId===operationId);
+ const previous=purchaseRows(s).find(x=>x.operationId===operationId)||historyArchives(s).flatMap(a=>a.purchases).find(x=>x.operationId===operationId);
  if(previous)fail("Cet achat est déjà enregistré. Actualisez l’historique.");
  const quantity=integer(b.quantity,1,1000000),unitCost=integer(b.unitCost,1),total=quantity*unitCost;
  if(!Number.isSafeInteger(total))fail("Montant total invalide.");
@@ -218,18 +218,36 @@ function revisePurchase(s,u,b,sh,cancel=false){
  logStock(s,u,target,product,delta,cancel?"purchaseCancel":"purchaseEdit",reason,record.id,before);
  return {shopId:sh.id};
 }
+// Archive closed periods without changing inventory, accounts or receipt numbering.
+const historyArchives=s=>Array.isArray(s.historyArchives)?s.historyArchives:[];
+function historyCounts(s){
+ return {sales:s.shops.reduce((n,sh)=>n+sh.sales.length,0),requests:s.shops.reduce((n,sh)=>n+requestRows(sh).length,0),purchases:purchaseRows(s).length,transfers:transferRows(s).length,movements:manualStockRows(s).length};
+}
+function archiveHistory(s,u,b){
+ const counts=historyCounts(s),archives=historyArchives(s);
+ if(b.confirmation!=="ARCHIVER"||b.originalArchiveCount!==archives.length||!b.expectedCounts||Object.keys(counts).some(k=>b.expectedCounts[k]!==counts[k]))fail("Les historiques ont changé. Actualisez et confirmez de nouveau.");
+ if(s.shops.some(sh=>sh.products.some(p=>p.track&&p.stock!==0)))fail("Le stock doit être nul dans toutes les boutiques avant de clôturer les historiques.");
+ if(!Object.values(counts).some(Boolean))fail("Aucune opération à archiver.");
+ const at=new Date().toISOString();
+ const archive={id:crypto.randomUUID(),archivedAt:at,archivedBy:u.id,companyName:s.name,counts,shops:s.shops.map(sh=>({id:sh.id,name:sh.name,code:sh.code,location:sh.location,active:sh.active,nextSale:sh.nextSale,sales:sh.sales,requests:requestRows(sh)})),purchases:purchaseRows(s),transfers:transferRows(s),stockMovements:manualStockRows(s),productRegister:productRegister(s)};
+ s.historyArchives=[archive,...archives];
+ for(const sh of s.shops){sh.sales=[];sh.requests=[];}
+ s.purchases=[];s.transfers=[];s.stockMovements=[];s.historyStartedAt=at;
+}
 function view(s      ,u     ,shopId         ){
   const a=access(s,u),sh=chooseShop(s,u,shopId),isAdmin=a.role==="admin";
   const shops=a.shops.map(x=>({id:x.id,name:x.name,code:x.code,location:x.location,active:x.active,...(isAdmin?summary(s,x):{})}));
   const team=isAdmin?s.cashiers:a.cashier?[a.cashier]:[];
-  return {role:a.role,currentCashier:a.cashier,companyName:s.name,shopId:sh.id,shopName:sh.name,shopCode:sh.code,shopLocation:sh.location,shopActive:sh.active,shops,team,...(isAdmin?{stockNetwork:stockNetwork(s),transfers:transferRows(s),purchases:purchaseRows(s),productRegister:productRegister(s),productModels:Array.isArray(s.productModels)?s.productModels:[],stockJournal:stockJournal(s),reportSales:s.shops.flatMap(shop=>shop.sales.map(v=>({...v,shopId:shop.id,shopName:v.shopName||shop.name,shopCode:v.shopCode||shop.code})))}:{}),requests:requestView(s,a,sh),categories:categories(s),products:isAdmin?sh.products:sh.products.filter(x=>x.active).map(x=>({...x,cost:null})),cashiers:isAdmin?s.cashiers.filter(c=>c.shopIds.includes(sh.id)):team,sales:isAdmin?sh.sales:sh.sales.filter(x=>x.cashierId===a.cashier?.id).map(x=>({...x,items:x.items.map(i=>({...i,cost:null}))}))};
+  return {role:a.role,currentCashier:a.cashier,companyName:s.name,shopId:sh.id,shopName:sh.name,shopCode:sh.code,shopLocation:sh.location,shopActive:sh.active,shops,team,...(isAdmin?{historyArchives:historyArchives(s),historyCounts:historyCounts(s),historyStartedAt:s.historyStartedAt||null,stockNetwork:stockNetwork(s),transfers:transferRows(s),purchases:purchaseRows(s),productRegister:productRegister(s),productModels:Array.isArray(s.productModels)?s.productModels:[],stockJournal:stockJournal(s),reportSales:s.shops.flatMap(shop=>shop.sales.map(v=>({...v,shopId:shop.id,shopName:v.shopName||shop.name,shopCode:v.shopCode||shop.code})))}:{}),requests:requestView(s,a,sh),categories:categories(s),products:isAdmin?sh.products:sh.products.filter(x=>x.active).map(x=>({...x,cost:null})),cashiers:isAdmin?s.cashiers.filter(c=>c.shopIds.includes(sh.id)):team,sales:isAdmin?sh.sales:sh.sales.filter(x=>x.cashierId===a.cashier?.id).map(x=>({...x,items:x.items.map(i=>({...i,cost:null}))}))};
 }
 
 function mutate(s      ,u     ,b                       ){
   const a=access(s,u),action=b.action;
   if(!["sale","requestCreate"].includes(action)&&a.role!=="admin")fail("Action réservée à l’administrateur.");
   const sh=chooseShop(s,u,b.shopId);
-  if(action==="requestCreate"){
+  if(action==="historyArchive"){
+    archiveHistory(s,u,b);
+  }else if(action==="requestCreate"){
     if(a.role!=="cashier")fail("Seul un compte de caisse peut soumettre une demande.");
     if(!sh.active)fail("Cette boutique est archivée.");
     const kind=b.kind,reason=str(b.reason,300);
@@ -266,7 +284,7 @@ function mutate(s      ,u     ,b                       ){
     if(!name||!code)fail("Le nom et le code de la boutique sont obligatoires.");
     if(!/^[A-Z0-9_-]+$/.test(code))fail("Code : lettres, chiffres, tiret ou underscore uniquement.");
     if(s.shops.some(x=>x.code===code&&x.id!==old?.id))fail("Ce code boutique est déjà utilisé.");
-    if(old&&old.sales.length&&old.code!==code)fail("Le code d’une boutique ayant des ventes ne peut plus être modifié.");
+    if(old&&(old.sales.length||historyArchives(s).some(a=>a.shops.some(sh=>sh.id===old.id&&sh.sales.length)))&&old.code!==code)fail("Le code d’une boutique ayant des ventes ne peut plus être modifié.");
     if(old){Object.assign(old,{name,code,location});return {shopId:sh.id};}
     const newShop     ={id:crypto.randomUUID(),name,code,location,active:true,products:[],sales:[],nextSale:1};
     s.shops.push(newShop);return {shopId:newShop.id};
