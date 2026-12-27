@@ -141,7 +141,7 @@
 :root{--primary:#0755c5;--primary-dark:#063b91;--sidebar:#08234b;--muted:#64748b;--border:#e1e8f2;background:#f4f7fb;color:#182b46}
 .sidebar{background:linear-gradient(155deg,#061b3c 0%,#0a2e63 100%);border-right:1px solid #173d6d}
 .brand{gap:10px;padding:2px 3px 30px}
-.brand-mark{background:#fff url("./favicon.svg") center/contain no-repeat;border:1px solid #dce5f2;border-radius:50%;width:54px;height:54px;box-shadow:0 3px 12px #001b4830;overflow:hidden;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+.brand-mark{background:#fff url("./favicon.svg?v=20261227-icon") center/contain no-repeat;border:1px solid #dce5f2;border-radius:50%;width:54px;height:54px;box-shadow:0 3px 12px #001b4830;overflow:hidden;print-color-adjust:exact;-webkit-print-color-adjust:exact}
 .brand-mark svg{display:none}
 .brand strong{font-size:15px;letter-spacing:.2px}
 .brand small{color:#b6cbe8}
@@ -156,7 +156,7 @@
 .primary{background:#0755c5}
 .primary:not(:disabled):hover{background:#063b91}
 @media(max-width:767px){.auth-card .brand-mark{width:94px;height:94px}.auth-brand{margin-bottom:22px}}
-@media print{.receipt-brand .brand-mark{background:#fff url("./favicon.svg") center/contain no-repeat!important;print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+@media print{.receipt-brand .brand-mark{background:#fff url("./favicon.svg?v=20261227-icon") center/contain no-repeat!important;print-color-adjust:exact;-webkit-print-color-adjust:exact}}
 
 /* Keep the refresh control available on phones and show active requests. */
 button[data-action="refresh"][aria-busy="true"] svg{animation:bc-refresh-spin 1s linear infinite}
