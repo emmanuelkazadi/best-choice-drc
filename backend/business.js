@@ -299,7 +299,13 @@ function mutate(s      ,u     ,b                       ){
     if(!name||!model||!sku||!["CDF","USD"].includes(currency))fail("Désignation, modèle, référence et devise sont obligatoires.");
     if(s.productModels.some(x=>x.id!==old?.id&&categoryKey(x.sku)===categoryKey(sku)))fail("Cette référence est déjà enregistrée dans le référentiel des modèles.");
     const price=integer(b.price,1),cost=b.cost===null||b.cost===""?null:integer(b.cost);
+    if(b.applyCatalog===true&&(!old||categoryKey(old.sku)!==categoryKey(sku)||old.currency!==currency))fail("Conservez la référence et la devise du modèle pour diffuser le prix de vente, ou décochez la diffusion.");
     const entry={id:old?.id||crypto.randomUUID(),name,model,brand,sku,category:registerCategory(s,category),currency,price,cost,updatedAt:new Date().toISOString()};
+    if(b.applyCatalog===true){
+      for(const shop of s.shops.filter(x=>x.active))for(const p of shop.products){
+        if(p.active&&p.currency===currency&&p.sku&&categoryKey(p.sku)===categoryKey(sku))p.price=price;
+      }
+    }
     if(old)Object.assign(old,entry);else s.productModels.push(entry);
   }else if(action==="productPrices"){
     if(!sh.active)fail("Cette boutique est archivée.");
