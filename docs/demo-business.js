@@ -307,6 +307,20 @@ function mutate(s      ,u     ,b                       ){
       }
     }
     if(old)Object.assign(old,entry);else s.productModels.push(entry);
+  }else if(action==="productSalePrice"){
+    // A price-only edit on an existing inventory article, regardless of sales or stock.
+    const target=s.shops.find(x=>x.id===b.targetShopId&&x.active);
+    const p=target?.products.find(x=>x.id===b.id&&x.active);
+    if(!p)fail("Article actif ou boutique active introuvable.");
+    if(b.currency!==p.currency||b.originalPrice!==p.price)fail("Le prix a changé. Actualisez avant de le modifier.");
+    const price=integer(b.price,1);
+    p.price=price;
+    if(b.applyNetwork===true){
+      const group=p.stockGroupId||p.id,sku=p.sku?categoryKey(p.sku):"";
+      for(const shop of s.shops.filter(x=>x.active))for(const other of shop.products){
+        if(other.active&&other.currency===p.currency&&((other.stockGroupId||other.id)===group||(sku&&other.sku&&categoryKey(other.sku)===sku)))other.price=price;
+      }
+    }
   }else if(action==="productPrices"){
     if(!sh.active)fail("Cette boutique est archivée.");
     const p=sh.products.find(x=>x.id===b.id);
