@@ -165,7 +165,7 @@ function receivePurchase(s,u,b,sh){
  let product=target.products.find(p=>p.id===b.productId),newProduct=false;
  if(b.modelId){
    const model=(s.productModels||[]).find(m=>m.id===b.modelId);
-   if(!model||b.productId)fail("Sélectionnez un modèle valide.");
+   if(!model||model.active===false||b.productId)fail("Sélectionnez un modèle actif. Ce modèle est peut-être annulé.");
    if(target.products.some(p=>p.sku&&categoryKey(p.sku)===categoryKey(model.sku)))fail("Cette référence existe déjà dans la boutique. Sélectionnez son article.");
    product={id:crypto.randomUUID(),name:model.name,model:model.model,brand:model.brand||"",category:model.category,sku:model.sku,currency:model.currency,price:model.price,cost:unitCost,stock:0,alert:1,active:true,track:true,createdAt:new Date().toISOString()};
    newProduct=true;
@@ -295,18 +295,29 @@ function mutate(s      ,u     ,b                       ){
     if(!Array.isArray(s.productModels))s.productModels=[];
     const old=s.productModels.find(x=>x.id===b.id);
     if(b.id&&!old)fail("Modèle introuvable.");
+    if(old?.active===false)fail("Réactivez le modèle annulé avant de le modifier.");
     const name=str(b.name),model=str(b.model,100),brand=str(b.brand,60),sku=str(b.sku,45),category=categoryName(b.category),currency=b.currency;
     if(!name||!model||!sku||!["CDF","USD"].includes(currency))fail("Désignation, modèle, référence et devise sont obligatoires.");
-    if(s.productModels.some(x=>x.id!==old?.id&&categoryKey(x.sku)===categoryKey(sku)))fail("Cette référence est déjà enregistrée dans le référentiel des modèles.");
+    const duplicate=s.productModels.find(x=>x.id!==old?.id&&categoryKey(x.sku)===categoryKey(sku));
+    if(duplicate)fail(duplicate.active===false?"Cette référence est annulée. Réactivez le modèle existant.":"Cette référence est déjà enregistrée dans le référentiel des modèles.");
     const price=integer(b.price,1),cost=b.cost===null||b.cost===""?null:integer(b.cost);
     if(b.applyCatalog===true&&(!old||categoryKey(old.sku)!==categoryKey(sku)||old.currency!==currency))fail("Conservez la référence et la devise du modèle pour diffuser le prix de vente, ou décochez la diffusion.");
-    const entry={id:old?.id||crypto.randomUUID(),name,model,brand,sku,category:registerCategory(s,category),currency,price,cost,updatedAt:new Date().toISOString()};
+    const entry={id:old?.id||crypto.randomUUID(),active:true,name,model,brand,sku,category:registerCategory(s,category),currency,price,cost,updatedAt:new Date().toISOString()};
     if(b.applyCatalog===true){
       for(const shop of s.shops.filter(x=>x.active))for(const p of shop.products){
         if(p.active&&p.currency===currency&&p.sku&&categoryKey(p.sku)===categoryKey(sku))p.price=price;
       }
     }
     if(old)Object.assign(old,entry);else s.productModels.push(entry);
+  }else if(action==="productModelStatus"){
+    const model=(s.productModels||[]).find(x=>x.id===b.id);
+    if(!model)fail("Modèle introuvable.");
+    if(typeof b.active!=="boolean"||typeof b.originalActive!=="boolean")fail("Statut invalide.");
+    if(b.originalActive!==(model.active!==false)||b.active===b.originalActive)fail("Le statut du modèle a changé. Actualisez avant de poursuivre.");
+    model.active=b.active;
+    model.updatedAt=new Date().toISOString();
+    if(b.active){model.reactivatedAt=model.updatedAt;model.reactivatedBy=u.id;}
+    else{model.archivedAt=model.updatedAt;model.archivedBy=u.id;}
   }else if(action==="productSalePrice"){
     // A price-only edit on an existing inventory article, regardless of sales or stock.
     const target=s.shops.find(x=>x.id===b.targetShopId&&x.active);
@@ -339,6 +350,16 @@ function mutate(s      ,u     ,b                       ){
     if(!sh.active)fail("Cette boutique est archivée.");
     const old=sh.products.find(x=>x.id===b.id);const name=str(b.name),category=categoryName(b.category),sku=str(b.sku,45),currency=b.currency;
     if(b.id&&!old)fail("Article introuvable dans cette boutique.");
+    if(!old&&b.modelChoice){
+      const choice=str(b.modelChoice,150);
+      if(choice.startsWith("model:")){
+        const model=(s.productModels||[]).find(x=>x.id===choice.slice(6));
+        if(!model||model.active===false)fail("Ce modèle est annulé ou indisponible. Actualisez la liste.");
+      }else if(choice.startsWith("article:")){
+        const article=s.shops.flatMap(x=>x.products).find(x=>x.id===choice.slice(8));
+        if(!article||!article.active||(s.productModels||[]).some(m=>m.active===false&&categoryKey(m.sku)===categoryKey(article.sku)))fail("Cette référence n’est plus disponible comme modèle. Actualisez la liste.");
+      }else fail("Modèle invalide.");
+    }
     if(!name||!category||!(currency==="USD"||currency==="CDF"))fail("Nom, catégorie et devise requis.");
     if(sku&&sh.products.some(x=>x.sku.toLowerCase()===sku.toLowerCase()&&x.id!==old?.id))fail("Cette référence est déjà utilisée dans cette boutique.");
     if(old&&b.originalStock!==undefined&&Number(b.originalStock)!==old.stock)fail("Le stock a changé. Actualisez avant de modifier cet article.");
