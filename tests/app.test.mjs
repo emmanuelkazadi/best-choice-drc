@@ -366,3 +366,48 @@ test('caisse : synchro en arrière-plan non bloquante et contrôle prioritaire a
  assert.equal(result.changed,true);assert.equal(ctx.busy,false);assert.equal(ctx.state.products[0].price,6500);assert.equal(ctx.received,'');assert.equal(ctx.cart.p,2);assert.equal(updates.length,1);
  assert.match(notices[0],/prix ou le stock/);assert.match(labels.at(-1),/synchronisés/);
 });
+
+
+test('rôles délégués : authentification réelle, droits par boutique, prix, approbations et révocation',async()=>{
+ const env={DB:d1(),ADMIN_EMAIL:'owner@example.test',ADMIN_ACCESS_KEY:'a'.repeat(48),ASSETS:{fetch:async()=>new Response('static')}};
+ const call=async(path,body,cookie='')=>{
+  const req=new Request(origin+path,{method:body===undefined?'GET':'POST',headers:{Origin:origin,'Content-Type':'application/json',Cookie:cookie},...(body===undefined?{}:{body:JSON.stringify(body)})});
+  const r=await worker.fetch(req,env);return {status:r.status,data:await r.json(),cookie:r.headers.get('Set-Cookie')?.split(';')[0]};
+ };
+ const owner=(await call('/api/auth/login',{email:env.ADMIN_EMAIL,key:env.ADMIN_ACCESS_KEY})).cookie;
+ const get=c=>call('/api/store',undefined,c);
+ const send=(body,c=owner)=>call('/api/store',body,c);
+ let r=await get(owner);const main=r.data.shopId;
+ assert.equal(r.data.isOwner,true);
+ r=await send({action:'shop',shopId:main,name:'Autre boutique privée',code:'OTHER'});
+ const other=r.data.shopId;
+ r=await send({...product,shopId:main});const a=r.data.products[0];
+ r=await send({...product,shopId:other,name:'Produit privé',sku:'PRIVATE'});const b=r.data.products[0];
+ const email='delegate@example.test',password='Delegated-password-2026';
+ r=await send({action:'cashier',shopId:main,name:'Superviseur test',email,shopIds:[main],accountRole:'supervisor',permissions:['sales','voidApproval']});
+ assert.equal(r.status,200);const id=r.data.team.find(c=>c.email===email).id;
+ assert.equal((await call('/api/auth/seller-password',{sellerId:id,password},owner)).status,200);
+ const login=await call('/api/auth/login',{email,key:password});assert.equal(login.status,200);let cookie=login.cookie;
+ r=await get(cookie);assert.equal(r.data.role,'admin');assert.equal(r.data.isOwner,false);assert.deepEqual(r.data.shops.map(sh=>sh.id),[main]);assert.equal(r.data.team.length,0);assert.equal(r.data.products.length,0);assert(!JSON.stringify(r.data).includes('Produit privé'));
+ assert.notEqual((await call('/api/store?shopId='+other,undefined,cookie)).status,200);
+ assert.notEqual((await send({action:'cashier',shopId:main,name:'Escalade',shopIds:[main],accountRole:'manager'},cookie)).status,200);
+ assert.notEqual((await call('/api/auth/seller-password',{sellerId:id,password:'new-password-test-123'},cookie)).status,200);
+ assert.notEqual((await send({action:'productSalePrice',shopId:main,targetShopId:main,id:a.id,price:8000,currency:'CDF',originalPrice:a.price},cookie)).status,200);
+ assert.notEqual((await send({action:'productSalePrice',shopId:main,targetShopId:other,id:b.id,price:8000,currency:'CDF',originalPrice:b.price},cookie)).status,200);
+ r=await send({action:'cashier',id,shopId:main,name:'Gestion test',email,shopIds:[main],accountRole:'manager',permissions:['stock','prices','pos','sales']});
+ assert.equal(r.status,200);assert.equal((await get(cookie)).status,401);
+ // Existing auth behavior revokes the password when the account is changed.
+ assert.equal((await call('/api/auth/seller-password',{sellerId:id,password},owner)).status,200);
+ cookie=(await call('/api/auth/login',{email,key:password})).cookie;
+ r=await get(cookie);assert.equal(r.data.products[0].cost,null);assert.equal(r.data.productRegister[0].cost,null);
+ const priceEdit={action:'productSalePrice',shopId:main,targetShopId:main,id:a.id,price:8000,currency:'CDF',originalPrice:a.price};
+ assert.notEqual((await send({...priceEdit,applyNetwork:true},cookie)).status,200);
+ assert.equal((await send(priceEdit,cookie)).status,200);
+ assert.notEqual((await send({...priceEdit,targetShopId:other,id:b.id},cookie)).status,200);
+ assert.notEqual((await send({action:'stockTransfer',shopId:main,fromShopId:main,productId:a.id,operationId:'bad',allocations:[{shopId:other,quantity:1}]},cookie)).status,200);
+ const sale={action:'sale',shopId:main,cashierId:id,items:[{id:a.id,quantity:1,expectedPrice:8000,currency:'CDF'}],expectedTotal:8000,payment:'Espèces',received:8000};
+ assert.notEqual((await send({...sale,cashierId:'admin'},cookie)).status,200);
+ r=await send(sale,cookie);assert.equal(r.status,200);assert.equal(r.data.sales[0].cashierId,id);assert.equal(r.data.sales[0].items[0].cost,null);
+ r=await get(owner);assert(r.data.accessAudit.some(x=>x.userId===id&&x.action==='sale'));
+ assert.equal((await send({action:'cashierStatus',shopId:main,id,active:false})).status,200);assert.equal((await get(cookie)).status,401);
+});
