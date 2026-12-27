@@ -183,6 +183,41 @@ function receivePurchase(s,u,b,sh){
  logStock(s,u,target,product,quantity,"purchase","Achat de stock",record.id,before);
  return {shopId:sh.id};
 }
+// Keep the original receipt and all subsequent corrections for audit.
+function revisePurchase(s,u,b,sh,cancel=false){
+ const record=purchaseRows(s).find(p=>p.id===b.id);
+ if(!record)fail("Achat introuvable.");
+ if(record.status==="cancelled")fail("Cet achat est déjà annulé.");
+ const revision=record.revision||0;
+ if(b.originalRevision!==revision)fail("Cet achat a été modifié. Actualisez l’historique.");
+ const reason=str(b.reason,300);
+ if(!reason)fail("Indiquez le motif de la correction.");
+ const target=s.shops.find(x=>x.id===record.shopId&&x.active);
+ const product=target?.products.find(p=>p.id===record.productId&&p.track);
+ if(!product)fail("La boutique doit être active et l’article doit conserver son suivi de stock.");
+ const quantity=cancel?0:integer(b.quantity,1,1000000);
+ const unitCost=cancel?record.unitCost:integer(b.unitCost,1);
+ const total=quantity*unitCost;
+ if(!Number.isSafeInteger(total))fail("Montant total invalide.");
+ const delta=quantity-record.quantity,before=product.stock,next=before+delta;
+ if(next<0)fail("Stock insuffisant pour cette correction : "+before+" unité(s) disponible(s), "+(-delta)+" à retirer.");
+ if(next>1000000)fail("Stock maximal dépassé.");
+ if(!cancel&&b.updateCost===true&&product.currency!==record.currency)fail("La devise de la fiche article a changé. Corrigez l’achat sans modifier le prix de la fiche.");
+ const at=new Date().toISOString();
+ const history={date:at,by:u.id,reason,action:cancel?"cancel":"edit",previous:{quantity:record.quantity,unitCost:record.unitCost,total:record.total,supplier:record.supplier||"",invoice:record.invoice||"",note:record.note||""},stockBefore:before,stockAfter:next};
+ if(!Array.isArray(record.history))record.history=[];
+ record.history.push(history);
+ record.revision=revision+1;
+ if(cancel){
+   record.status="cancelled";record.cancelledAt=at;record.cancelReason=reason;record.cancelledBy=u.id;
+ }else{
+   Object.assign(record,{quantity,unitCost,total,supplier:str(b.supplier,120),invoice:str(b.invoice,100),note:str(b.note,300),status:"active",updatedAt:at,updatedBy:u.id});
+   if(b.updateCost===true)product.cost=unitCost;
+ }
+ product.stock=next;
+ logStock(s,u,target,product,delta,cancel?"purchaseCancel":"purchaseEdit",reason,record.id,before);
+ return {shopId:sh.id};
+}
 function view(s      ,u     ,shopId         ){
   const a=access(s,u),sh=chooseShop(s,u,shopId),isAdmin=a.role==="admin";
   const shops=a.shops.map(x=>({id:x.id,name:x.name,code:x.code,location:x.location,active:x.active,...(isAdmin?summary(s,x):{})}));
@@ -314,6 +349,10 @@ function mutate(s      ,u     ,b                       ){
     p.stock=next;logStock(s,u,target,p,delta,b.direction==="in"?"manualIn":"manualOut",reason,reference,before);
   }else if(action==="stockPurchase"){
     return receivePurchase(s,u,b,sh);
+  }else if(action==="stockPurchaseEdit"){
+    return revisePurchase(s,u,b,sh);
+  }else if(action==="stockPurchaseCancel"){
+    return revisePurchase(s,u,b,sh,true);
   }else if(action==="stockTransfer"){
     transferStock(s,u,b);
   }else if(action==="productStatus"){
