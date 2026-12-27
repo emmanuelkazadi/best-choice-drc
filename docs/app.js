@@ -141,7 +141,7 @@ async function switchShop(id,openDashboard=false){
   if(await load(id,true)){closeModal();if(openDashboard)go('dashboard');else toast('Boutique active : '+state.shopName);}
 }
 
-async function send(body,success){if(busy)return null;busy=true;document.body.classList.add('busy');try{const response=await apiRequest('/api/store',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...body,shopId:state.shopId})});const data=await response.json();if(!response.ok)throw Error(data.error||'Échec de l’enregistrement.');if(data.shopId!==state.shopId){cart={};received='';note='';category='';query='';stockQuery='';stockCategory='';salesQuery='';salesCashier='all';cashier='admin';}state=data;if(admin()&&cashier!=='admin'&&!state.cashiers.some(c=>c.id===cashier&&c.active))cashier='admin';if(success)toast(success);return data;}catch(e){toast(e.message,true);return null;}finally{busy=false;document.body.classList.remove('busy');}}
+async function send(body,success,onError){if(busy)return null;busy=true;document.body.classList.add('busy');try{const response=await apiRequest('/api/store',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...body,shopId:state.shopId})});const data=await response.json();if(!response.ok)throw Error(data.error||'Échec de l’enregistrement.');if(data.shopId!==state.shopId){cart={};received='';note='';category='';query='';stockQuery='';stockCategory='';salesQuery='';salesCashier='all';cashier='admin';}state=data;if(admin()&&cashier!=='admin'&&!state.cashiers.some(c=>c.id===cashier&&c.active))cashier='admin';if(success)toast(success);return data;}catch(e){toast(e.message,true);if(onError)onError(e.message);return null;}finally{busy=false;document.body.classList.remove('busy');}}
 
 function sidebar(){const nav=(keys)=>keys.map(k=>'<button data-action="navigate" data-page="'+k+'" class="nav '+(page===k?'active':'')+'">'+icon(icons[k],20)+'<span>'+esc(labels[k]+(k==='requests'&&pendingRequests().length?' ('+pendingRequests().length+')':''))+'</span></button>').join('');return '<aside class="sidebar '+(mobileOpen?'opened':'')+'"><div class="brand"><div class="brand-mark">'+icon('shopping-bag',23)+'</div><div><strong>'+esc(state.companyName)+'</strong><small>Gestion commerciale</small></div></div><div class="nav-section">ESPACE DE TRAVAIL</div>'+nav(admin()?['dashboard','pos','stock','models','purchases','globalStock','transfers','sales','requests']:['dashboard','pos','sales','requests'])+(admin()?'<div class="nav-section second">ADMINISTRATION</div>'+nav(['shops','cashiers','reports','settings']):'')+'<div class="sidebar-bottom">'+installButton('nav')+'<div class="shop-pill"><div class="shop-icon">'+icon('store',19)+'</div><div><small>BOUTIQUE ACTIVE</small><strong>'+esc(state.shopName)+'</strong><small>'+esc(state.shopCode)+(state.shopLocation?' · '+esc(state.shopLocation):'')+'</small></div></div><div class="profile"><div class="avatar">'+esc(initials(admin()?'Administrateur':state.currentCashier.name))+'</div><div><strong>'+esc(admin()?'Administrateur':state.currentCashier.name)+'</strong><small>'+(admin()?'Accès administrateur':'Accès caissier(ère)')+'</small></div><button class="logout-link" data-action="logout" title="Se déconnecter" aria-label="Se déconnecter">'+icon('log-out',18)+'</button></div></div></aside>'}
 
@@ -295,11 +295,30 @@ function purchaseChoices(shopId){
 function purchaseOptions(shopId){
  return options([['','Sélectionner un article ou modèle'],...purchaseChoices(shopId).map(p=>[p.key,(p.sku?p.sku+' · ':'')+p.name+(p.kind==='model'?' · Nouveau stock (modèle)':' · Stock : '+p.stock)])],'');
 }
+// Check the server session before showing or submitting an administrative purchase.
+async function verifyPurchaseSession(){
+ if(busy){toast('Une opération est déjà en cours. Patientez.');return false;}
+ busy=true;
+ try{
+  const res=await freshStore(),data=await res.json();
+  if(res.status===401){state=null;cart={};page='dashboard';showLogin('Votre session a expiré. Reconnectez-vous comme administrateur.');return false;}
+  if(!res.ok)throw Error(data.error||'Vérification de la session impossible.');
+  if(data.role!=='admin'){
+   state=data;cart={};received='';note='';cashier=data.currentCashier?.id||'admin';category='';query='';page='dashboard';closeModal();render();
+   toast('Le compte actif est un compte de caisse. Reconnectez-vous comme administrateur pour enregistrer un achat.',true);return false;
+  }
+  return true;
+ }catch(e){const message=refreshError(e);toast(message,true);purchaseError(message);return false;}
+ finally{busy=false;}
+}
+function purchaseError(message=''){
+ const el=$('#purchase-error');if(el){el.textContent=message;el.hidden=!message;}
+}
 function purchaseForm(){
  const shops=state.shops.filter(s=>s.active),destination=shops.find(s=>s.id===state.shopId)?.id||shops[0]?.id;
  if(!destination)return toast('Aucune boutique active.',true);
  modal('Nouvel achat de stock','Enregistrez une réception réelle de marchandise.',
- '<form id="purchase-form" data-operation="'+esc(crypto.randomUUID())+'"><div class="modal-body form-grid">'+
+ '<form id="purchase-form" novalidate data-operation="'+esc(crypto.randomUUID())+'"><div class="modal-body form-grid">'+
  '<label class="field full">Boutique de réception<select id="purchase-destination" name="targetShopId" required>'+options(shops.map(s=>[s.id,s.name]),destination)+'</select></label>'+
  '<label class="field full">Article ou modèle<select id="purchase-article" name="article" required>'+purchaseOptions(destination)+'</select></label>'+
  '<label class="field">Quantité reçue<input name="quantity" type="number" min="1" max="1000000" step="1" required value="1"></label>'+
@@ -309,7 +328,7 @@ function purchaseForm(){
  '<label class="field full">Note (facultatif)<input name="note" maxlength="300"></label>'+
  '<label class="field full" id="purchase-cost-choice"><span><input type="checkbox" name="updateCost"> Mettre à jour le prix d’achat de la fiche article</span></label>'+
  '<div class="info-box full"><div><strong>Total de l’achat : <span id="purchase-total">—</span></strong><p id="purchase-stock-info">Sélectionnez un article. Le prix de vente reste inchangé.</p></div></div></div>'+
- '<div class="modal-footer"><button type="button" class="btn secondary" data-action="modal-close">Annuler</button><button type="submit" class="btn primary">Enregistrer l’achat</button></div></form>');
+ '<div id="purchase-error" role="alert" hidden style="color:#a83e4d;padding:0 20px 12px;font-weight:600"></div><div class="modal-footer"><button type="button" class="btn secondary" data-action="modal-close">Annuler</button><button type="submit" class="btn primary">Enregistrer l’achat</button></div></form>');
  syncPurchaseArticle();
 }
 function syncPurchaseArticle(){
@@ -321,6 +340,7 @@ function syncPurchaseArticle(){
  purchasePreview();
 }
 function purchasePreview(){
+ purchaseError();
  const f=$('#purchase-form');if(!f)return;
  const p=purchaseChoices(f.elements.targetShopId.value).find(x=>x.key===f.elements.article.value),q=Number(f.elements.quantity.value),n=Number(f.elements.unitCost.value)*(p?.currency==='USD'?100:1);
  $('#purchase-total').textContent=p&&f.elements.unitCost.value&&q>0&&n>0?fmt(Math.round(n)*q,p.currency):'—';
@@ -592,7 +612,7 @@ document.addEventListener('click',async e=>{const btn=e.target.closest('[data-ac
  if(!state||busy)return;
  if(act==='navigate'){if(btn.dataset.page==='globalStock'){networkShop='';networkQuery='';networkLevel='all';}return go(btn.dataset.page);}
  if(act==='go-pos')return go('pos');
- if(act==='purchase-new'&&admin())return purchaseForm();
+ if(act==='purchase-new'&&admin()){if(await verifyPurchaseSession())return purchaseForm();return;}
  if(act==='model-new'&&admin())return modelForm();
  if((act==='model-edit'||act==='model-copy')&&admin())return modelForm(modelChoices().find(m=>m.key===id));
  if(act==='model-use'&&admin()){if(!state.shopActive)return toast('Sélectionnez une boutique active.',true);return productForm(null,id);}
@@ -659,12 +679,18 @@ document.addEventListener('change',e=>{const el=e.target;if(el.id==='purchase-sh
  }switch(el.id){case'shop-select':switchShop(el.value);return;case'register-shop':registerShop=el.value;registerProduct='';break;case'register-category':registerCategory=el.value;registerProduct='';break;case'register-reference-filter':registerReference=el.value;registerProduct='';break;case'journal-kind':journalKind=el.value;break;case'journal-from':journalFrom=el.value;break;case'journal-to':journalTo=el.value;break;case'cashier-select':cashier=el.value;return;case'chart-currency':chartCurrency=el.value;break;case'dashboard-shop':dashboardShop=el.value;break;case'dashboard-period':dashboardPeriod=el.value;break;case'stock-filter':stockFilter=el.value;break;case'stock-category':stockCategory=el.value;break;case'date-from':dateFrom=el.value;break;case'date-to':dateTo=el.value;break;case'sales-cashier':salesCashier=el.value;break;case'sales-status':salesStatus=el.value;break;case'report-shop':reportShop=el.value;break;case'report-from':reportFrom=el.value;break;case'report-to':reportTo=el.value;break;case'report-cashier':reportCashier=el.value;break;case'report-currency':reportCurrency=el.value;break;case'request-filter':requestFilter=el.value;break;default:return;}render();});
 document.addEventListener('submit',async e=>{const f=e.target;
  if(f.id==='purchase-form'){
-  e.preventDefault();if(busy||!admin())return;
+  e.preventDefault();if(busy)return purchaseError('Une opération est déjà en cours. Patientez.');
+  purchaseError();
   const d=Object.fromEntries(new FormData(f).entries()),m=purchaseChoices(d.targetShopId).find(x=>x.key===d.article);
-  if(!m)return toast('Sélectionnez un article ou un modèle.',true);
+  if(!m){f.elements.article.focus();return purchaseError('Sélectionnez un article ou un modèle.');}
   const factor=m.currency==='USD'?100:1,unitCost=Number(d.unitCost)*factor,quantity=Number(d.quantity);
-  if(!Number.isInteger(quantity)||quantity<1||!Number.isFinite(unitCost)||unitCost<=0||Math.abs(unitCost-Math.round(unitCost))>0.00001)return toast('Vérifiez la quantité et le prix d’achat.',true);
-  if(await send({action:'stockPurchase',operationId:f.dataset.operation,targetShopId:d.targetShopId,productId:m.kind==='article'?m.id:'',modelId:m.kind==='model'?m.id:'',quantity,unitCost:Math.round(unitCost),currency:m.currency,supplier:d.supplier,invoice:d.invoice,note:d.note,updateCost:d.updateCost==='on'},'Achat enregistré et stock augmenté.')){closeModal();purchaseShop='all';go('purchases');}return;
+  if(!Number.isInteger(quantity)||quantity<1||quantity>1000000){f.elements.quantity.focus();return purchaseError('Saisissez une quantité entière entre 1 et 1 000 000.');}
+  if(!Number.isFinite(unitCost)||unitCost<=0||unitCost>1000000000||Math.abs(unitCost-Math.round(unitCost))>0.00001){f.elements.unitCost.focus();return purchaseError('Saisissez un prix d’achat unitaire valide et supérieur à zéro ('+(m.currency==='USD'?'USD, deux décimales au maximum':'FC, nombre entier')+').');}
+  const button=f.querySelector('button[type=submit]');button.disabled=true;button.textContent='Vérification et enregistrement…';
+  try{
+   if(!await verifyPurchaseSession()||!f.isConnected)return;
+   if(await send({action:'stockPurchase',operationId:f.dataset.operation,targetShopId:d.targetShopId,productId:m.kind==='article'?m.id:'',modelId:m.kind==='model'?m.id:'',quantity,unitCost:Math.round(unitCost),currency:m.currency,supplier:d.supplier,invoice:d.invoice,note:d.note,updateCost:d.updateCost==='on'},'Achat enregistré et stock augmenté.',purchaseError)){closeModal();purchaseShop='all';go('purchases');}
+  }finally{button.disabled=false;button.textContent='Enregistrer l’achat';}return;
  }
  if(f.id==='model-form'){
   e.preventDefault();if(busy||!admin())return;
