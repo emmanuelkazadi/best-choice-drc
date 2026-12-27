@@ -111,13 +111,14 @@ async function syncPOS({required=false}={}){
    state=data;cart={};received='';note='';cashier=data.currentCashier?.id||'admin';page='dashboard';render();
    toast('Le compte actif a changé. Vérifiez votre connexion.',true);return {ok:false,changed:false};
   }
-  let changed=false,cur=null;
+  let changed=false,cartDisplayChanged=false,cur=null;
   for(const [id,q] of Object.entries(cart)){
    const old=previous.products.find(p=>p.id===id),p=data.products.find(p=>p.id===id&&p.active);
    if(!p||(p.track&&p.stock<=0)||(cur&&p.currency!==cur)){delete cart[id];changed=true;continue;}
    cur=p.currency;
    if(p.track&&q>p.stock){cart[id]=p.stock;changed=true;}
    if(!old||old.price!==p.price||old.currency!==p.currency)changed=true;
+   if(old&&(old.name!==p.name||old.category!==p.category||old.brand!==p.brand||old.model!==p.model))cartDisplayChanged=true;
   }
   if(previous.shopActive!==data.shopActive)changed=true;
   const catalogChanged=JSON.stringify(previous.products)!==JSON.stringify(data.products)||JSON.stringify(previous.categories)!==JSON.stringify(data.categories)||previous.shopActive!==data.shopActive;
@@ -125,6 +126,7 @@ async function syncPOS({required=false}={}){
   setPOSSyncLabel('Prix et stock synchronisés · '+time(new Date()));
   if(catalogChanged&&$('#pos-products')){$('#pos-products').innerHTML=posProducts();const count=$('.catalog .small-count');if(count)count.textContent=activeProducts().length;}
   if(changed){received='';updateCart();toast('Le prix ou le stock du panier a changé. Vérifiez le nouveau total avant d’encaisser.',true);}
+  else if(cartDisplayChanged)updateCart();
   return {ok:true,changed};
  }catch(e){if(!stale()){setPOSSyncLabel('Synchronisation indisponible · prix à vérifier');if(required)toast(refreshError(e),true);}return {ok:false,changed:false};}
  finally{if(required)busy=false;else posSyncPending=false;}
@@ -339,7 +341,7 @@ function usedProductPriceForm(p){
 function models(){
  return heading('Modèles & références','Référentiel des produits et tarifs de référence pour toutes les boutiques.',actionBtn('Nouveau modèle','model-new','plus')+actionBtn('Actualiser','refresh','refresh-cw','secondary'))+
  '<section class="panel report-filters"><div class="toolbar">'+searchBox('model-search',modelQuery,'Rechercher une référence, un modèle ou une marque…')+select('model-status-filter',[['active','Modèles actifs'],['archived','Modèles annulés'],['all','Tous les modèles']],modelStatus)+'</div></section>'+
- '<div id="model-table">'+modelTable()+'</div><div class="info-box"><div><strong>Les tarifs du référentiel servent de valeurs par défaut</strong><p>En choisissant un modèle lors de l’ajout d’un article, sa fiche est préremplie. Pour actualiser les prix déjà appliqués en caisse, utilisez Modifier les prix ou cochez l’option de diffusion lors de la modification d’un modèle.</p><p>L’annulation retire le modèle des listes de sélection sans supprimer les articles existants, leurs stocks ni leurs ventes. Vous pouvez le réactiver depuis les modèles annulés.</p></div></div>';
+ '<div id="model-table">'+modelTable()+'</div><div class="info-box"><div><strong>Les tarifs du référentiel servent de valeurs par défaut</strong><p>En choisissant un modèle lors de l’ajout d’un article, sa fiche est préremplie. Pour actualiser la désignation, la marque, le modèle, la catégorie et le prix de vente en caisse, modifiez le modèle en gardant la synchronisation cochée.</p><p>L’annulation retire le modèle des listes de sélection sans supprimer les articles existants, leurs stocks ni leurs ventes. Vous pouvez le réactiver depuis les modèles annulés.</p></div></div>';
 }
 function modelForm(m){
  const currency=m?.currency||'CDF',factor=currency==='USD'?100:1,v=n=>n==null?'':n/factor;
@@ -353,7 +355,7 @@ function modelForm(m){
  '<label class="field full">Devise<select name="currency" id="model-currency">'+options([['CDF','FC'],['USD','USD']],currency)+'</select></label>'+
  '<label class="field">Prix d’achat (facultatif)<input type="number" name="cost" min="0" step="'+(currency==='USD'?'0.01':'1')+'" value="'+v(m?.cost)+'"></label>'+
  '<label class="field">Prix de vente<input type="number" name="price" min="'+(currency==='USD'?'0.01':'1')+'" step="'+(currency==='USD'?'0.01':'1')+'" required value="'+v(m?.price)+'"></label>'+
- (m?.source==='saved'?'<label class="check-field field full"><input type="checkbox" name="applyCatalog"> Appliquer aussi ce prix de vente aux articles existants de la même référence et devise dans toutes les boutiques actives</label>':'')+'</div>'+
+ (m?.source==='saved'?'<label class="check-field field full"><input type="checkbox" name="applyCatalog" checked> Synchroniser les articles de même référence dans toutes les boutiques actives : désignation, modèle, marque, catégorie et prix de vente (même devise). Les stocks, coûts d’achat locaux et ventes passées restent inchangés.</label>':'')+'</div>'+
  '<div class="modal-footer"><button type="button" class="btn secondary" data-action="modal-close">Annuler</button><button type="submit" class="btn primary">Enregistrer le modèle</button></div></form>');
 }
 let purchaseShop='all',purchaseStatus='all';
@@ -869,7 +871,7 @@ if(f.id==='history-archive-form'){e.preventDefault();if(busy||!admin())return;
   e.preventDefault();if(busy||!admin())return;
   const d=Object.fromEntries(new FormData(f).entries()),factor=d.currency==='USD'?100:1,price=Number(d.price)*factor,cost=d.cost===''?null:Number(d.cost)*factor;
   if(!Number.isFinite(price)||price<=0||Math.abs(price-Math.round(price))>0.00001||(cost!==null&&(!Number.isFinite(cost)||cost<0||Math.abs(cost-Math.round(cost))>0.00001)))return toast('Vérifiez les prix et la devise.',true);
-  if(await send({...d,id:f.dataset.id,action:'productModel',price:Math.round(price),cost:cost===null?null:Math.round(cost),applyCatalog:d.applyCatalog==='on'},'Modèle enregistré.')){closeModal();render();}return;
+  if(await send({...d,id:f.dataset.id,action:'productModel',price:Math.round(price),cost:cost===null?null:Math.round(cost),applyCatalog:d.applyCatalog==='on'},d.applyCatalog==='on'?'Modèle enregistré et articles synchronisés en caisse.':'Modèle enregistré.')){closeModal();render();}return;
  }
 
  if(f.id==='reference-form'){
