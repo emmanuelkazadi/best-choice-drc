@@ -319,11 +319,16 @@ function mutate(s      ,u     ,b                       ){
     const duplicate=s.productModels.find(x=>x.id!==old?.id&&categoryKey(x.sku)===categoryKey(sku));
     if(duplicate)fail(duplicate.active===false?"Cette référence est annulée. Réactivez le modèle existant.":"Cette référence est déjà enregistrée dans le référentiel des modèles.");
     const price=integer(b.price,1),cost=b.cost===null||b.cost===""?null:integer(b.cost);
-    if(b.applyCatalog===true&&(!old||categoryKey(old.sku)!==categoryKey(sku)||old.currency!==currency))fail("Conservez la référence et la devise du modèle pour diffuser le prix de vente, ou décochez la diffusion.");
+    if(b.applyCatalog===true&&(!old||categoryKey(old.sku)!==categoryKey(sku)||old.currency!==currency))fail("Conservez la référence et la devise du modèle pour synchroniser les articles, ou décochez la diffusion.");
     const entry={id:old?.id||crypto.randomUUID(),active:true,name,model,brand,sku,category:registerCategory(s,category),currency,price,cost,updatedAt:new Date().toISOString()};
     if(b.applyCatalog===true){
+      // A reference identifies the same item in the catalogue, regardless of local inventory.
+      // Keep quantities, acquisition costs, stock links and historical records untouched.
       for(const shop of s.shops.filter(x=>x.active))for(const p of shop.products){
-        if(p.active&&p.currency===currency&&p.sku&&categoryKey(p.sku)===categoryKey(sku))p.price=price;
+        if(p.active&&p.sku&&categoryKey(p.sku)===categoryKey(sku)){
+          Object.assign(p,{name:entry.name,model:entry.model,brand:entry.brand,category:entry.category});
+          if(p.currency===currency)p.price=price;
+        }
       }
     }
     if(old)Object.assign(old,entry);else s.productModels.push(entry);
